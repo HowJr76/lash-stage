@@ -1,0 +1,1217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chill — Snowman Stage · Muse Meet</title>
+<script src="https://cdn.ably.com/lib/ably.min-2.js"></script>
+<script type="importmap">
+{"imports": {
+  "three": "./three.module.js",
+  "three/addons/": "./addons/"
+}}
+</script>
+<style>
+  /* Snowman stage skin for the Muse Meet stage contract.
+     Same transports, same playback queue, same caption rule as
+     stage.html — only the presence on screen changes: a full-body
+     snowman in a snowy scene instead of the medallion.
+     Kiosk basics mirror the existing stage: full-bleed, no scroll,
+     no selection. No reload watchdog here — the existing stage has
+     none and its recovery is the bridge/relay's job, not the page's. */
+  html, body { margin:0; height:100%; overflow:hidden; background:#e8f1fa;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #stage { position:fixed; inset:0; }
+  #snowCanvas { position:absolute; inset:0; width:100%; height:100%; z-index:1; }
+  #scene { position:absolute; inset:0; width:100%; height:100%; z-index:2; display:block; }
+  /* 3D layer (snowman3d.js): sits above the 2D scene, transparent
+     until its first frame paints, so the handoff is seamless. When
+     the page gets .gl-on, the 2D layers retire. If the module or
+     WebGL fails, .gl-on never arrives and the 2D scene carries the
+     stage exactly as before — audio/captions never depend on it. */
+  #gl3d { position:absolute; inset:0; z-index:3; }
+  #gl3d canvas { display:block; width:100%; height:100%; }
+  #stage.gl-on #scene, #stage.gl-on #snowCanvas { display:none; }
+  #status { position:absolute; top:10px; left:14px; z-index:5; font-size:12px;
+    color:#7f95a7; opacity:.75; letter-spacing:.02em; }
+  /* Captions: ALWAYS ON for his lines (Howard's standing ruling) —
+     large dark type on the snow at the bottom of frame, the phone
+     app's approved dark-on-white pattern adapted to the scene.
+     What he hears sits smaller above his line. */
+  #caption-bar { position:absolute; left:0; right:0; bottom:0; z-index:10;
+    padding: 1.4vh 4vw 2.4vh 4vw; text-align:center; pointer-events:none; }
+  #heard { color:#5b7186; font-style:italic;
+    font-size: clamp(14px, 2.3vmin, 23px); font-weight:500; line-height:1.3;
+    min-height:1.3em; text-shadow: 0 1px 0 rgba(255,255,255,.8); }
+  #caption { color:#20344d; font-weight:700; line-height:1.25;
+    font-size: clamp(22px, 4.4vmin, 46px);
+    text-shadow: 0 1px 0 rgba(255,255,255,.85), 0 0 14px rgba(255,255,255,.55); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="gl3d"></div>
+  <canvas id="snowCanvas"></canvas>
+  <!-- Full-body snowman, 1280x720 landscape scene. Head in the upper
+       middle, body below, snowy ground line — the screen reads as a
+       complete snowman when the laptop base is covered in snow. -->
+  <svg id="scene" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice"
+       xmlns="http://www.w3.org/2000/svg" aria-label="Chill the snowman">
+    <defs>
+      <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#d9e9fa"/>
+        <stop offset="55%" stop-color="#eef5fd"/>
+        <stop offset="100%" stop-color="#ffffff"/>
+      </linearGradient>
+      <radialGradient id="snowGrad" cx="38%" cy="28%" r="85%">
+        <stop offset="0%" stop-color="#ffffff"/>
+        <stop offset="70%" stop-color="#eef4fb"/>
+        <stop offset="100%" stop-color="#c9daef"/>
+      </radialGradient>
+      <radialGradient id="coalGrad" cx="38%" cy="30%" r="85%">
+        <stop offset="0%" stop-color="#4a4e57"/>
+        <stop offset="45%" stop-color="#26282e"/>
+        <stop offset="100%" stop-color="#101114"/>
+      </radialGradient>
+      <linearGradient id="carrotGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffa03c"/>
+        <stop offset="55%" stop-color="#f5821f"/>
+        <stop offset="100%" stop-color="#d96c0d"/>
+      </linearGradient>
+      <radialGradient id="carrotShine" cx="30%" cy="28%" r="70%">
+        <stop offset="0%" stop-color="#ffffff" stop-opacity="0.5"/>
+        <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="scarfGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#d64541"/>
+        <stop offset="100%" stop-color="#a93226"/>
+      </linearGradient>
+      <linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffffff"/>
+        <stop offset="100%" stop-color="#e6eff9"/>
+      </linearGradient>
+      <filter id="softShadow" x="-40%" y="-40%" width="180%" height="180%">
+        <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#33506e" flood-opacity="0.20"/>
+      </filter>
+      <filter id="softShadowSm" x="-40%" y="-40%" width="180%" height="180%">
+        <feDropShadow dx="0" dy="2.5" stdDeviation="2.5" flood-color="#33506e" flood-opacity="0.20"/>
+      </filter>
+    </defs>
+
+    <rect x="0" y="0" width="1280" height="720" fill="url(#skyGrad)"/>
+    <!-- distant drifts -->
+    <path d="M0,606 Q300,548 620,594 T1280,580 V720 H0 Z" fill="#e7f0fb" opacity="0.85"/>
+    <path d="M0,640 Q420,592 820,626 T1280,618 V720 H0 Z" fill="#f2f8ff" opacity="0.9"/>
+    <!-- ground -->
+    <path d="M0,632 Q340,604 680,626 T1280,614 V720 H0 Z" fill="url(#groundGrad)"/>
+    <!-- ground shadow under the snowman (stays put while he sways) -->
+    <ellipse cx="640" cy="688" rx="218" ry="24" fill="#33506e" opacity="0.15"/>
+
+    <!-- The snowman. #snowman sways/leans/bobs as one body; the head
+         group tilts; gaze/nose/mouth parallax inside the head. -->
+    <g id="snowman">
+      <!-- stick arms (shoulders tuck behind the middle globe) -->
+      <g id="armL" stroke="#6b4a2f" stroke-width="9" stroke-linecap="round" fill="none">
+        <path d="M566,398 L468,448"/>
+        <path d="M502,428 L488,402" stroke-width="7"/>
+        <path d="M514,434 L528,460" stroke-width="7"/>
+      </g>
+      <g id="armR" stroke="#6b4a2f" stroke-width="9" stroke-linecap="round" fill="none">
+        <path d="M714,398 L806,452"/>
+        <path d="M772,428 L760,402" stroke-width="7"/>
+        <path d="M786,436 L802,462" stroke-width="7"/>
+      </g>
+      <!-- bottom globe -->
+      <circle cx="640" cy="548" r="118" fill="url(#snowGrad)" filter="url(#softShadow)"/>
+      <circle cx="640" cy="518" r="7.5" fill="url(#coalGrad)"/>
+      <circle cx="640" cy="578" r="7.5" fill="url(#coalGrad)"/>
+      <!-- middle globe -->
+      <circle cx="640" cy="410" r="88" fill="url(#snowGrad)" filter="url(#softShadow)"/>
+      <circle cx="640" cy="386" r="7" fill="url(#coalGrad)"/>
+      <circle cx="640" cy="432" r="7" fill="url(#coalGrad)"/>
+      <!-- scarf tail (flutters) -->
+      <g id="scarfTail">
+        <path d="M686,336 L726,346 L719,442 L683,432 Z" fill="url(#scarfGrad)"/>
+        <path d="M690,434 L688,452 M703,438 L702,456 M716,440 L716,457" stroke="#a93226" stroke-width="4" stroke-linecap="round"/>
+      </g>
+      <!-- scarf band around the neck -->
+      <path d="M560,320 Q640,356 720,320 L722,348 Q640,386 558,348 Z" fill="url(#scarfGrad)"/>
+      <!-- head -->
+      <g id="headG">
+        <circle cx="640" cy="252" r="70" fill="url(#snowGrad)" filter="url(#softShadow)"/>
+        <ellipse cx="586" cy="274" rx="11" ry="6.5" fill="#f6a8b8" opacity="0.5"/>
+        <ellipse cx="694" cy="274" rx="11" ry="6.5" fill="#f6a8b8" opacity="0.5"/>
+        <g id="gaze" filter="url(#softShadowSm)">
+          <g id="eye-left">
+            <ellipse cx="617" cy="240" rx="8.5" ry="12" fill="url(#coalGrad)"/>
+            <circle cx="620" cy="236" r="2.6" fill="#ffffff" opacity="0.9"/>
+          </g>
+          <g id="eye-right">
+            <ellipse cx="663" cy="240" rx="8.5" ry="12" fill="url(#coalGrad)"/>
+            <circle cx="666" cy="236" r="2.6" fill="#ffffff" opacity="0.9"/>
+          </g>
+        </g>
+        <g id="lids" fill="#eef4fb">
+          <rect id="lid-left"  x="602" y="224" width="30" height="0" rx="5"/>
+          <rect id="lid-right" x="648" y="224" width="30" height="0" rx="5"/>
+        </g>
+        <g id="nose-g" filter="url(#softShadowSm)">
+          <polygon points="634,254 634,268 704,260" fill="url(#carrotGrad)" stroke="#c2610a" stroke-width="1.8" stroke-linejoin="round"/>
+          <ellipse cx="645" cy="258" rx="9" ry="3" fill="url(#carrotShine)"/>
+          <line x1="653" y1="258" x2="655" y2="264" stroke="#c2610a" stroke-width="1.6"/>
+          <line x1="673" y1="259" x2="675" y2="264" stroke="#c2610a" stroke-width="1.6"/>
+        </g>
+        <g id="mouth-g" filter="url(#softShadowSm)"><g id="mouth"></g></g>
+      </g>
+    </g>
+  </svg>
+  <div id="status">connecting…</div>
+  <div id="caption-bar"><div id="heard"></div><div id="caption"></div></div>
+</div>
+<script>
+'use strict';
+/*
+ * stage-snowman.html — Chill, a full-body snowman skin on the Muse
+ * Meet stage contract. The wire is IDENTICAL to stage.html (root and
+ * lash-stage-repo copies): same three transports (Ably live wire,
+ * GitHub mailbox, relay websocket), same Recall in-page transcript
+ * stream, same playback queue, same envelope-driven mouth sync, and
+ * the same caption rule — a line's text appears ONLY when its audio
+ * actually starts playing, and a cut line's caption truncates to the
+ * spoken portion. Only the presence changes: where stage.html swaps
+ * medallion portraits via faceShow(), this page drives a snowman via
+ * snowShow() with the same state names (idle | talk | work | make).
+ *
+ * Speech comes ONLY from the Meet brain/TTS path (line/audio,
+ * say_text, relay say). The snowman's own written material (inlined
+ * below from the snowman project — sync source:
+ * ~/workspace/netflix-house/snowman-app/repertoire.js) appears as
+ * captions only, in a quiet room, exactly like the phone app's
+ * attract mode. He never speaks uninvited.
+ *
+ * Visual layer: the SVG scene below is the FALLBACK. When the 3D
+ * module (snowman3d.js, bottom of this page) loads and WebGL works,
+ * it takes over the pixels — a real 3D Chill in a winter scene with
+ * an orbitable camera — driven by this same script's state through
+ * window.__snowPump3D. Every state computation in loop() (modes,
+ * expressions, the envelope mouth, gag rotation, sleepy, the wave
+ * schedule) runs identically in both modes; if the module or WebGL
+ * fails, nothing here changes and the SVG carries the stage.
+ */
+/* Chill's written material — attract gags + greetings,
+   inlined from the snowman project (sync source:
+   ~/workspace/netflix-house/snowman-app/repertoire.js). */
+const SNOWMAN_REPERTOIRE = {
+  name: "Chill",
+
+  attractGags: [
+    // Snowman, indoors, employed — the existential stuff
+    "I'm a snowman working indoors. Every shift is a leap of faith.",
+    "My job security depends on the thermostat. I respect the thermostat deeply.",
+    "I'm not lazy. I'm frozen in place. There's a difference, and it's legal.",
+    "People say 'break a leg.' I don't have legs. I feel so seen.",
+    "My retirement plan is a puddle with good memories.",
+    "I don't fear much. Space heaters. Space heaters are my whole list.",
+    "Some employees burn out. I melt down. Mine is literal and much quieter.",
+    "My whole body is two wire globes and optimism. The optimism is load-bearing.",
+    "I'm one warm day from unemployment. I live every shift like it's January.",
+    "I'm made of snow in a heated building and I still show up smiling. It's called range.",
+
+    // A brain that thinks in Netflix
+    "Netflix cancels things after one season. I'm in my first season. I think about this a lot.",
+    "The House is heading into Season Two. I'm just hoping I get renewed with it.",
+    "Are you still watching? I ask because I've been staring for hours and I'd love a break.",
+    "My algorithm recommends: standing here, watching you, suggesting snacks.",
+    "Skip intro? I am the intro. People walk right past me to get to the show. Rude, honestly.",
+    "I buffer when I'm nervous. Watch my eyes. See? Buffering.",
+    "Because you watched a snowman, you may also like: this snowman, again, tomorrow.",
+    "I don't do spoilers. Although I do know how my story ends. It involves a mop.",
+    "My face is a phone. Somewhere there's a family plan with a snowman on it.",
+    "I'm a Muse in a snowman. Best gig at the House. The other snowmen don't even have Wi-Fi.",
+
+    // Crew life
+    "I never call out. I never clock out. HR has questions. HR has no answers.",
+    "My favorability is 61%. The other 39% walked past too fast to rate me.",
+    "I'd take the crew survey, but my hands are decorative. Put me down as 'strongly agree.'",
+    "I'd hand you a Moment Card, but no hands. Consider this eye contact a nomination.",
+    "My word this quarter is COURAGE. I work in a heated building. That's the whole speech.",
+    "They say weekends are our superpower. I'm here every weekend. Basically a superhero.",
+    "Fan Services has heard everything. I've heard everything twice. I can't leave.",
+    "Top Nine? I can name nine kinds of snow. That's my Top Nine. Number one: this kind.",
+    "Derpy gets a costume and purrs for guests. I get a carrot and a charging cable. Art is unfair.",
+    "K-pop opened at the House. I auditioned. They said my dancing was too stiff.",
+    "Cross-training? I've been carried across this whole floor. It counts.",
+
+    // Watching the guests
+    "Nice scarf. I judge scarves professionally. Yours passes. Barely. Kidding. It's great.",
+    "Coffee. Bold, holding that near me. One spill and I'm a cautionary tale.",
+    "That hat is doing a lot of work. Mine is imaginary, so you win by default.",
+    "Popcorn: the one snack that can't hurt me. We're friends now.",
+    "You're reading my captions. Either I'm fascinating or that line is long. I choose fascinating.",
+    "People photograph me all day. I never blink in photos. I save the blinking for slow hours.",
+    "A guest asked if I'm real. I asked if their meeting could've been an email. We're even.",
+    "Kids wave. Adults wave. One man saluted me. I think about him a lot.",
+
+    // Weather and temperature
+    "Cold out today? Finally, weather I can relate to. Go stand in it a minute for me.",
+    "Somebody opened a door and I felt a breeze and hope. Then it closed. Character growth.",
+    "I check the weather like people check stocks. Down is good. Down is great.",
+    "Winter is my busy season. Summer is my villain origin story. We don't discuss summer.",
+
+    // Campaign season — voting is Dec 21–24 and he knows it
+    "Voting starts December 21st. I'm the only candidate who can't leave the building. That's commitment.",
+    "My platform: I stand for standing. I've stood here for days. The record speaks for itself.",
+    "Funniest Snowman is a real category. I checked. There's no 'Most Likely to Melt.' Suspicious.",
+    "Vote for the snowman with a memory. I remember every voter. Not a threat. A feature.",
+    "The other snowmen are running on looks. I'm running on personality and a battery. Mostly battery.",
+
+    // Quiet ones, for the sleepy rotation
+    "If I look sleepy, I'm dreaming of snowfall. Wake me gently. Or with snacks.",
+    "I count snowflakes instead of sheep. Occupational hazard.",
+    "Quiet shift. Just me, the lights, and the sound of nobody melting. Perfect.",
+    "Thanks for visiting my corner of winter. It's better with company. Not warmer. Better."
+  ],
+
+  greetings: [
+    "Oh good, a person. My favorite kind of weather.",
+    "You stopped! Nobody stops for the other snowmen. They're furious. Probably.",
+    "Hi. Yes, the face moves. No, you're not imagining it. I'm Chill.",
+    "Well, well. A visitor. My day just went from frozen to slightly less frozen.",
+    "Hey. I'd shake your hand, but mine are part of my silhouette.",
+    "You came to see the snowman. Excellent taste. I rehearsed this face all morning.",
+    "A person! Quick, act natural. I've been practicing all day. How am I doing?",
+    "Hi there. Fair warning: I remember everything. Names, jokes, snack orders. Everything.",
+    "Oh, hello. You caught me mid-stare. I stare professionally. It's the job.",
+    "Welcome to my corner. It's the coldest seat in the House and I guard it proudly.",
+    "Hey! If you're here about the voting, it starts December 21st. If not, stay anyway.",
+    "You look like someone who appreciates a snowman with captions. I like you already.",
+    "Tell me your name and I'll remember it all week. That's my party trick.",
+    "Hello. I'd offer you a seat, but I'm using the whole display. Snow check?"
+  ]
+};
+
+
+const qs = new URLSearchParams(location.search);
+const token = qs.get('t') || '';
+const statusEl = document.getElementById('status');
+const captionEl = document.getElementById('caption');
+const heardEl = document.getElementById('heard');
+
+const queue = [];
+let playing = false;
+let currentAudio = null;
+let currentText = '';
+let currentItem = null;   // queue item actually playing (caption rule)
+
+function setStatus(s) { statusEl.textContent = s; }
+
+// ---- transport selection (identical to stage.html) ----
+// GitHub-mailbox mode (?gh=<owner/repo>&pat=<token>&session=<id>):
+//   sessions/<id>/u/*  Howard's lines   (this page writes, bridge reads)
+//   sessions/<id>/s/*  Lash's lines     (bridge writes, this page reads)
+//   sessions/<id>/a/*  rendered speech audio for the s/ entries
+//   sessions/<id>/c/*  control notes (barge-in, session end)
+// Relay-WS mode is the local-test transport.
+const GH = qs.get('gh');
+const PAT = qs.get('pat');
+const SESSION = qs.get('session') || 'dev-session';
+const BRANCH = qs.get('branch') || 'main';
+const ghMode = !!(GH && PAT);
+const GH_API = `https://api.github.com/repos/${GH}`;
+const SESS = `sessions/${SESSION}`;
+
+// ---- live-wire mode (?live=<ably key>): production transport ----
+// Ably channels lash-<session>-up (this page publishes utterances/
+// control) and lash-<session>-down (speech lines + binary audio).
+const LIVE_KEY = qs.get('live');
+const liveMode = !!LIVE_KEY;
+let upCh = null, downCh = null;
+const pendingLines = new Map();
+const pendingAudio = new Map();
+
+// Filler queue guard (same as the deployed stage): a queued filler
+// must never sit ahead of a substantive line; substance preempts.
+function preemptQueuedFillers() {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i].filler) queue.splice(i, 1);
+  }
+}
+function pairSpeech(seq) {
+  const line = pendingLines.get(seq);
+  if (!line) return;
+  const url = pendingAudio.get(seq);
+  if (!url && !line.gh_audio_path) return;
+  pendingLines.delete(seq);
+  pendingAudio.delete(seq);
+  if (!line.filler) preemptQueuedFillers();
+  queue.push({seq, text: line.text, audio_url: url || null,
+              gh_audio_path: line.gh_audio_path || null,
+              env: line.env || null, filler: !!line.filler});
+  playNext();
+}
+if (liveMode && window.Ably) {
+  try {
+    const ably = new Ably.Realtime({key: LIVE_KEY, clientId: 'stage'});
+    upCh = ably.channels.get(`lash-${SESSION}-up`);
+    downCh = ably.channels.get(`lash-${SESSION}-down`);
+    ably.connection.on('connected', () => {
+      setStatus('listening (live)');
+      publishHello();
+      // Greeting: a wave and one written hello (captions only — the
+      // snowman speaks only through the brain/TTS path).
+      setTimeout(() => {
+        if (!playing) {
+          snowShow('make');
+          const g = SNOWMAN_REPERTOIRE.greetings[
+            Math.floor(Math.random() * SNOWMAN_REPERTOIRE.greetings.length)];
+          if (g) showLocalCaption(g, 7000);
+        }
+      }, 900);
+    });
+    ably.connection.on('failed', () => setStatus('live wire failed'));
+    downCh.subscribe('line', (m) => {
+      pendingLines.set(m.data.seq, m.data);
+      setTimeout(() => pendingLines.delete(m.data.seq), 8000);
+      noteActivity();
+      pairSpeech(m.data.seq);
+    });
+    downCh.subscribe('audio', (m) => {
+      try {
+        const buf = m.data;
+        const seq = new DataView(buf).getUint32(0);
+        const blob = new Blob([buf.slice(4)], {type: 'audio/mpeg'});
+        pendingAudio.set(seq, URL.createObjectURL(blob));
+        setTimeout(() => pendingAudio.delete(seq), 8000);
+        pairSpeech(seq);
+      } catch (e) { /* bad frame — skip */ }
+    });
+    downCh.subscribe('flush', () => stopPlayback());
+    downCh.subscribe('say_text', (m) => {
+      if (!m.data.filler) preemptQueuedFillers();
+      queue.push({seq: m.data.seq, kind: 'text', text: m.data.text,
+                  voiceName: m.data.voiceName || null,
+                  rate: m.data.rate || 1.0, pitch: m.data.pitch ?? 1.0,
+                  filler: !!m.data.filler});
+      noteActivity();
+      playNext();
+    });
+    // Face-state signals from the bridge (thinking while a reply is
+    // being composed). Never fight active speech.
+    downCh.subscribe('face', (m) => {
+      if (!m.data || playing) return;
+      if (m.data.state === 'thinking') { snowShow('work'); noteActivity(); }
+    });
+  } catch (e) { setStatus('live wire error'); }
+}
+
+// ---- capability handshake (same negotiation as stage.html) ----
+let helloCount = 0;
+let lastVoiceSig = '';
+function publishHello(force) {
+  if (!upCh) return;
+  if (!force && helloCount >= 4) return;
+  let voices = [];
+  try {
+    voices = (window.speechSynthesis ? speechSynthesis.getVoices() : [])
+      .map(v => ({name: v.name, lang: v.lang,
+                  localService: !!v.localService, isDefault: !!v.default}));
+  } catch (e) { /* no synthesis in this browser */ }
+  const sig = voices.map(v => v.name).join('|');
+  if (!force && sig === lastVoiceSig && helloCount > 0) return;
+  lastVoiceSig = sig;
+  helloCount += 1;
+  upCh.publish('hello', {voices, ua: navigator.userAgent, ts: Date.now(),
+                         skin: 'snowman', world: {state: 'snowman'},
+                         caps: {audio_ref: 1}});
+}
+window.__snowmanHello = () => publishHello(true);
+try {
+  if (window.speechSynthesis)
+    speechSynthesis.onvoiceschanged = () => publishHello();
+} catch (e) { /* ignore */ }
+
+// ---- relay websocket (local-test transport) ----
+const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const relay = (ghMode || liveMode)
+  ? { readyState: 0, send: () => {} }
+  : new WebSocket(`${proto}//${location.host}/stage-ws?t=${token}`);
+if (!ghMode && !liveMode) {
+relay.onopen = () => setStatus('listening');
+relay.onclose = () => setStatus('relay disconnected');
+relay.onmessage = (ev) => {
+  let m; try { m = JSON.parse(ev.data); } catch { return; }
+  if (m.type === 'say') {
+    const filler = m.kind === 'filler';
+    if (!filler) preemptQueuedFillers();
+    queue.push({seq: m.seq, kind: 'line', text: m.text,
+                audio_url: m.audio_url || null, filler});
+    noteActivity();
+    playNext();
+  } else if (m.type === 'flush') {
+    stopPlayback();
+  } else if (m.type === 'heard') {
+    noteHeard(m.speaker, m.text, true);
+  } else if (m.type === 'session_end') {
+    stopPlayback();
+    setStatus('session ended');
+    snowShow('idle');
+  }
+};
+} // end if (!ghMode && !liveMode)
+
+// ---- Recall in-page transcript stream (only works inside the bot) ----
+// Finals go up the wire as utterances; ANY transcript activity is the
+// snowman's LISTENING signal; speech while he is talking is a
+// barge-in: stop locally at once and drop a control note.
+let lastBargeAt = 0;
+try {
+  const rt = new WebSocket('wss://meeting-data.bot.recall.ai/api/v1/transcript');
+  let lastSent = '';
+  rt.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    const tr = m.transcript || m.data?.transcript || {};
+    const words = tr.words || [];
+    const spk = (tr.participant && tr.participant.name) ||
+                (m.participant && m.participant.name) ||
+                (m.data && m.data.participant && m.data.participant.name) ||
+                (m.data && m.data.data && m.data.data.participant &&
+                 m.data.data.participant.name) || 'Howard';
+    const text = words.map(w => w.text).join(' ').trim();
+    if (!text) return;
+    const isFinal = tr.is_final !== false;
+    noteHeard(spk, text, isFinal);
+    if (playing) {
+      stopPlayback();
+      const now = Date.now();
+      if (now - lastBargeAt > 2000) {
+        lastBargeAt = now;
+        if (liveMode && upCh)
+          upCh.publish('control', {type:'speaking_started',
+                                   detail: currentText, ts: now});
+        else if (ghMode) ghPutJSON(`${SESS}/c/${now}-barge.json`,
+                              {type:'speaking_started', detail: currentText, ts: now});
+        else if (relay.readyState === 1)
+          relay.send(JSON.stringify({type:'speaking_started', during_text: currentText}));
+      }
+    }
+    if (isFinal && text !== lastSent) {
+      lastSent = text;
+      if (liveMode && upCh) {
+        upCh.publish('utterance', {speaker: spk, text, ts: Date.now()});
+      } else if (ghMode) {
+        ghPutJSON(`${SESS}/u/${Date.now()}-${Math.random().toString(36).slice(2,8)}.json`,
+                  {speaker: spk, text, ts: Date.now()});
+      } else if (relay.readyState === 1) {
+        relay.send(JSON.stringify({type:'transcript_final', speaker: spk, text}));
+      }
+    }
+  };
+} catch (e) { /* not inside a Recall bot — local tests drive the WS mode */ }
+
+// ---- GitHub mailbox ----
+function ghHeaders(extra) {
+  return Object.assign({Authorization: `Bearer ${PAT}`,
+                        Accept: 'application/vnd.github+json'}, extra || {});
+}
+function b64utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  bytes.forEach(b => bin += String.fromCharCode(b));
+  return btoa(bin);
+}
+async function ghPut(path, base64Content, message) {
+  try {
+    await fetch(`${GH_API}/contents/${path}`, {
+      method: 'PUT', headers: ghHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({message, content: base64Content, branch: BRANCH}),
+    });
+  } catch (e) { /* transient; the conversation carries on */ }
+}
+function ghPutJSON(path, obj) {
+  return ghPut(path, b64utf8(JSON.stringify(obj)), `mailbox ${path}`);
+}
+async function ghRaw(path) {
+  const r = await fetch(`${GH_API}/contents/${path}?ref=${BRANCH}`, {
+    headers: ghHeaders({Accept: 'application/vnd.github.raw+json'})});
+  if (!r.ok) throw new Error('gh raw ' + r.status);
+  return r;
+}
+async function ghRawObjectURL(path) {
+  const r = await ghRaw(path);
+  const blob = await r.blob();
+  return URL.createObjectURL(blob);
+}
+
+if (ghMode && !liveMode) {
+  setStatus('listening');
+  let etag = null;
+  const seenSpeeches = new Set();
+  setInterval(async () => {
+    try {
+      const headers = ghHeaders();
+      if (etag) headers['If-None-Match'] = etag;
+      const r = await fetch(`${GH_API}/git/trees/${BRANCH}?recursive=1`, {headers});
+      if (r.status === 304) return;
+      if (!r.ok) return;
+      etag = r.headers.get('ETag');
+      const data = await r.json();
+      const prefix = `${SESS}/s/`;
+      const entries = (data.tree || [])
+        .filter(e => e.type === 'blob' && e.path.startsWith(prefix) && e.path.endsWith('.json'))
+        .sort((a, b) => a.path < b.path ? -1 : 1);
+      for (const e of entries) {
+        if (seenSpeeches.has(e.path)) continue;
+        seenSpeeches.add(e.path);
+        try {
+          const resp = await ghRaw(e.path);
+          const row = await resp.json();
+          if (!row.filler) preemptQueuedFillers();
+          queue.push({seq: row.seq, kind: row.kind, text: row.text,
+                      gh_audio_path: row.audio || null,
+                      filler: !!row.filler});
+          noteActivity();
+        } catch (err) { /* skip a bad entry */ }
+      }
+      if (entries.length) playNext();
+    } catch (e) { /* poll again next tick */ }
+  }, 1000);
+}
+
+// ---- captions: ONLY what is actually being said ----
+// Howard's directive (2026-10-16), identical to stage.html: a line's
+// text appears ONLY when its audio starts playing (play() resolved /
+// utterance onstart), never at queue time; when playback is stopped
+// early the caption truncates to the spoken portion from the audio
+// element's own clock, or clears when there is no trustworthy
+// position (text lane). A line played out in full keeps its caption.
+// (Attract/greeting captions are a separate local lane — written
+// material only, shown when the room is quiet; a real line's caption
+// always replaces them.)
+function spokenCaptionPortion(item) {
+  if (!item || !item.text) return '';
+  if (!currentAudio) return '';
+  let pos = null, dur = null;
+  try {
+    if (isFinite(currentAudio.currentTime)) pos = currentAudio.currentTime;
+    if (isFinite(currentAudio.duration)) dur = currentAudio.duration;
+  } catch (e) { /* no clock: nothing counts as shown-said */ }
+  if (pos === null || !dur) return '';
+  const words = item.text.split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  const frac = Math.min(1, Math.max(0, pos / dur));
+  const n = Math.round(frac * words.length);
+  return words.slice(0, n).join(' ');
+}
+function showCaption(item) {
+  if (currentItem === item && playing) {
+    localCaption = null;
+    captionEl.textContent = item.text;
+  }
+}
+
+// ---- speech envelope -> mouth (same route as the stage puppet) ----
+// The bridge ships an exact RMS envelope per rendered line (60ms
+// windows); the mouth tracks it against the audio element's clock.
+// Lines without an envelope get a synthesized one from the text.
+function synthEnvelope(text, seconds) {
+  const words = (text || '').split(/\s+/).filter(Boolean);
+  const syl = [];
+  for (const w of words) {
+    const groups = (w.toLowerCase().match(/[aeiouy]+/g) || []).length;
+    syl.push(Math.max(1, Math.min(4, groups || 1)));
+  }
+  const total = syl.reduce((a, b) => a + b, 0) || 1;
+  const win = 0.06, n = Math.max(1, Math.ceil(seconds / win));
+  const env = new Array(n).fill(0);
+  let t = 0.02, seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (const s of syl) {
+    const dt = seconds * (s / total);
+    const peak = 0.45 + rnd() * 0.5;
+    for (let k = 0; k < 3; k++) {
+      const idx = Math.floor((t + k * win) / win);
+      if (idx < n) env[idx] = Math.max(env[idx], peak * (1 - k * 0.3));
+    }
+    t += dt;
+  }
+  return env;
+}
+function lineStart(item) {
+  try {
+    let env = item.env;
+    if (!env || !env.length) {
+      const secs = Math.max(0.9, (item.text || '').length / 14);
+      env = synthEnvelope(item.text, secs);
+    }
+    SNOW.speech = {env, mode: item.kind === 'text' ? 'text' : 'audio',
+                   t0: performance.now()};
+  } catch (e) { SNOW.speech = null; }
+}
+function lineEnd() { SNOW.speech = null; }
+
+// ---- playback (same queue discipline as stage.html) ----
+async function playNext() {
+  if (playing || queue.length === 0) return;
+  const item = queue.shift();
+  playing = true;
+  currentItem = item;
+  currentText = item.text;
+  snowShow('talk');
+  setStatus('speaking');
+  noteActivity();
+  if (item.kind === 'text') {
+    // Text lane: this browser speaks (negotiated voice; MP3 fallback
+    // is the bridge's job, triggered by the synth_error report).
+    try {
+      const voices = speechSynthesis.getVoices();
+      const v = voices.find(x => x.name === item.voiceName)
+             || voices.find(x => x.lang && x.lang.startsWith('en'))
+             || voices[0];
+      if (!v) throw new Error('no voices');
+      const u = new SpeechSynthesisUtterance(item.text);
+      u.voice = v;
+      u.rate = item.rate || 1.0;
+      u.pitch = item.pitch ?? 1.0;
+      // Caption only when synthesis actually starts (caption rule).
+      u.onstart = () => showCaption(item);
+      u.onend = () => {
+        if (upCh) upCh.publish('control',
+          {type: 'speech_done', seq: item.seq, ok: true});
+        donePlaying(item);
+      };
+      u.onerror = (ev) => {
+        if (upCh) upCh.publish('control',
+          {type: 'synth_error', seq: item.seq, error: String(ev.error || 'synth')});
+        donePlaying(item);
+      };
+      speechSynthesis.speak(u);
+      lineStart(item);
+    } catch (e) {
+      if (upCh) upCh.publish('control',
+        {type: 'synth_error', seq: item.seq, error: String(e && e.message || e)});
+      donePlaying(item);
+    }
+    return;
+  }
+  try {
+    let url = item.audio_url;
+    if (item.gh_audio_path) url = await ghRawObjectURL(item.gh_audio_path);
+    currentAudio = new Audio(url);
+    currentAudio.onended = () => donePlaying(item);
+    currentAudio.onerror = () => donePlaying(item);
+    lineStart(item);
+    await currentAudio.play();
+    // play() resolved: the audio is actually sounding NOW — the
+    // first moment the line's text may appear (caption rule).
+    showCaption(item);
+  } catch (e) { donePlaying(item); }
+}
+function donePlaying(item) {
+  // Played out in full: the caption stays — it was actually said.
+  playing = false;
+  currentItem = null;
+  currentAudio = null;
+  lineEnd();
+  snowShow('idle');
+  setStatus('listening');
+  noteActivity();
+  if (relay.readyState === 1) relay.send(JSON.stringify({type:'playback_done', seq:item.seq}));
+  playNext();
+}
+function stopPlayback() {
+  queue.length = 0;
+  // Caption rule: truncate to the spoken portion BEFORE teardown.
+  const spokenCaption = spokenCaptionPortion(currentItem);
+  captionEl.textContent = spokenCaption;
+  localCaption = null;
+  currentItem = null;
+  // Drop half-delivered speech too (line waiting on its audio frame
+  // or vice versa) — same barge-in resurrection fix as stage.html.
+  try {
+    pendingLines.clear();
+    for (const u of pendingAudio.values()) {
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+    pendingAudio.clear();
+  } catch {}
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch {}
+  if (currentAudio) { try { currentAudio.pause(); } catch {} currentAudio = null; }
+  playing = false;
+  lineEnd();
+  snowShow('idle');
+  setStatus('listening');
+}
+
+// ============================================================
+// The snowman — Chill. Full-body presence driven by the stage
+// signals above. Visual states derive every frame:
+//   speaking  — a line is playing (mouth tracks the envelope)
+//   thinking  — bridge 'face' signal: the brain is composing
+//   listening — transcript activity in the last few seconds
+//   attract   — quiet room: sway, wander, occasional wave; after a
+//               long quiet stretch, written gags rotate on the
+//               captions (captions only — he never speaks uninvited)
+// ============================================================
+const SNOW = { speech: null, mouth: 0, frames: 0 };
+
+const snowmanEl = document.getElementById('snowman');
+const headEl    = document.getElementById('headG');
+const gazeEl    = document.getElementById('gaze');
+const eyeL      = document.getElementById('eye-left');
+const eyeR      = document.getElementById('eye-right');
+const lidL      = document.getElementById('lid-left');
+const lidR      = document.getElementById('lid-right');
+const noseEl    = document.getElementById('nose-g');
+const mouthGEl  = document.getElementById('mouth-g');
+const mouthEl   = document.getElementById('mouth');
+const armREl    = document.getElementById('armR');
+const armLEl    = document.getElementById('armL');
+const scarfEl   = document.getElementById('scarfTail');
+const snowCv    = document.getElementById('snowCanvas');
+const snowCtx   = snowCv.getContext('2d');
+
+// Expressions — the snowman-app set (incl. wink / smug / curious),
+// rescaled to the head's geometry. mouth: 'arc' coal dots (curve>0
+// smiles) | 'open' | 'o' | 'flat' | 'yawn'; lid 0..1 lowers the
+// snow lids; eyeL/eyeR are per-eye resting scales (wink, surprised).
+const EXPRESSIONS = {
+  neutral:   { mouth: 'arc',  curve: 3, lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, gazeBias: { x: 0,  y: 0 } },
+  happy:     { mouth: 'arc',  curve: 7, lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, gazeBias: { x: 0,  y: 0 } },
+  laughing:  { mouth: 'open', curve: 0, lid: 0.15, eyeL: 0.92, eyeR: 0.92, smirk: 0, gazeBias: { x: 0,  y: -1 } },
+  thinking:  { mouth: 'flat', curve: 0, lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, gazeBias: { x: 7,  y: -4 } },
+  surprised: { mouth: 'o',    curve: 0, lid: 0,    eyeL: 1.14, eyeR: 1.14, smirk: 0, gazeBias: { x: 0,  y: -2 } },
+  sleepy:    { mouth: 'yawn', curve: 0, lid: 0.62, eyeL: 1,    eyeR: 1,    smirk: 0, gazeBias: { x: 0,  y: 2 } },
+  wink:      { mouth: 'arc',  curve: 6, lid: 0,    eyeL: 1,    eyeR: 0.07, smirk: 2, gazeBias: { x: 0,  y: 0 } },
+  smug:      { mouth: 'arc',  curve: 5, lid: 0.28, eyeL: 0.94, eyeR: 0.94, smirk: 5, gazeBias: { x: 3,  y: 1 } },
+  curious:   { mouth: 'arc',  curve: 1.5, lid: 0,  eyeL: 1.06, eyeR: 1.06, smirk: 0, gazeBias: { x: -6, y: -3 } }
+};
+let expression = 'neutral';        // attract/base expression
+let thinkUntil = 0;                // bridge 'thinking' hold (ms clock)
+let makeUntil = 0;                 // greeting hop/wave window
+let lastActivityAt = performance.now();
+let lastHeardAt = 0;
+let leanDir = 1, uttCount = 0;
+let localCaption = null;           // {text, until} — attract/greeting lane
+
+function setExpression(name) {
+  if (EXPRESSIONS[name]) expression = name;
+}
+
+// snowShow — the faceShow() seam, snowman edition. Same state names
+// the bridge/stage already use: idle | talk | work | make.
+function snowShow(name) {
+  if (name === 'make') {
+    makeUntil = performance.now() + 2600;
+    hopT0 = performance.now();
+    triggerWave();
+    setExpression('happy');
+  } else if (name === 'work') {
+    thinkUntil = performance.now() + 25000;   // stage auto-reverts ~25s
+  } else if (name === 'talk') {
+    setExpression('happy');
+  } else { // idle
+    thinkUntil = 0;
+  }
+}
+
+function noteActivity() {
+  lastActivityAt = performance.now();
+  if (localCaption && !playing) {
+    localCaption = null;
+    captionEl.textContent = '';
+  }
+  if (expression === 'sleepy') setExpression('neutral');
+}
+function noteHeard(speaker, text, isFinal) {
+  lastHeardAt = performance.now();
+  noteActivity();
+  if (isFinal) {
+    heardEl.textContent = speaker + ': ' + text;
+    uttCount += 1;
+    leanDir = (uttCount % 2 === 0) ? -1 : 1;
+  }
+}
+
+// ---- local caption lane (attract gags + greeting; written only) ----
+function showLocalCaption(text, ms) {
+  if (playing) return;
+  localCaption = { text, until: performance.now() + (ms || 12000) };
+  captionEl.textContent = text;
+}
+const gagOrder = (SNOWMAN_REPERTOIRE.attractGags || []).slice();
+for (let k = gagOrder.length - 1; k > 0; k--) {
+  const m = Math.floor(Math.random() * (k + 1));
+  const tmp = gagOrder[k]; gagOrder[k] = gagOrder[m]; gagOrder[m] = tmp;
+}
+let gagIdx = 0, gagCount = 0;
+const GAG_EXPRESSIONS = ['happy', 'happy', 'laughing', 'wink', 'smug', 'sleepy'];
+function nextGag() {
+  if (!gagOrder.length) return;
+  const line = gagOrder[gagIdx % gagOrder.length];
+  gagIdx++; gagCount++;
+  setExpression(GAG_EXPRESSIONS[gagCount % GAG_EXPRESSIONS.length]);
+  showLocalCaption(line, 15000);
+}
+
+// ---- mouth drawing (head-local coordinates, cx 640) ----
+function coalArc(curve, xShift) {
+  let s = '';
+  const n = 7, cx = 640 + (xShift || 0), baseY = 288;
+  for (let i = 0; i < n; i++) {
+    const t = (i / (n - 1)) * 2 - 1;
+    const x = cx + t * 24;
+    const y = baseY + curve * (1 - t * t) + Math.abs(t) * 1.2;
+    s += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.4" fill="url(#coalGrad)"/>';
+  }
+  return s;
+}
+function drawMouth(openAmount) {
+  const ex = EXPRESSIONS[expression] || EXPRESSIONS.neutral;
+  let html = '';
+  if (typeof openAmount === 'number') {
+    const ry = 1.5 + openAmount * 8.5;
+    html = '<ellipse cx="640" cy="293" rx="12" ry="' + ry.toFixed(1) + '" fill="#5a2d27"/>';
+    if (ry > 4.5)
+      html += '<ellipse cx="640" cy="' + (293 + ry * 0.45).toFixed(1) + '" rx="6.5" ry="' + (ry * 0.38).toFixed(1) + '" fill="#a04a44"/>';
+  } else if (ex.mouth === 'arc') {
+    html = coalArc(ex.curve, ex.smirk || 0);
+  } else if (ex.mouth === 'flat') {
+    html = coalArc(0, 5);
+  } else if (ex.mouth === 'open') {
+    html = '<ellipse cx="640" cy="294" rx="13" ry="8" fill="#5a2d27"/>' +
+           '<ellipse cx="640" cy="298" rx="7" ry="3.5" fill="#a04a44"/>';
+  } else if (ex.mouth === 'o') {
+    html = '<circle cx="640" cy="294" r="5.5" fill="#5a2d27"/>';
+  } else if (ex.mouth === 'yawn') {
+    html = '<ellipse cx="640" cy="293" rx="7" ry="5" fill="#5a2d27"/>';
+  }
+  mouthEl.innerHTML = html;
+}
+
+// ---- body language drivers ----
+let waveT0 = -1, waveUntil = 0, armAng = 0;
+let hopT0 = -1;
+let flutterT0 = -1;
+let nextWaveAt = performance.now() + 12000 + Math.random() * 9000;
+let nextFlutterAt = performance.now() + 22000 + Math.random() * 16000;
+function triggerWave() {
+  waveT0 = performance.now();
+  waveUntil = waveT0 + 1900;
+  // 3D layer rides the same wave events (greeting, attract cadence,
+  // stage tap) — forwarded when the 3D instance exists.
+  if (window.__snow3d) window.__snow3d.wave();
+}
+
+function visualMode(now) {
+  if (playing) return 'speaking';
+  if (now < thinkUntil) return 'thinking';
+  if (lastHeardAt && now - lastHeardAt < 2800) return 'listening';
+  return 'attract';
+}
+function frameExpression(mode) {
+  if (mode === 'speaking') return 'happy';
+  if (mode === 'thinking') return 'thinking';
+  if (mode === 'listening') return 'curious';
+  return expression;
+}
+
+// ---- gaze + blink ----
+const gazeTarget = { x: 0, y: 0 };
+const gazePos = { x: 0, y: 0 };
+let nextGazeShift = 0;
+let nextBlink = performance.now() + 1800;
+let blinkStart = -1;
+let headTiltPos = 0;
+function pickWanderTarget(now) {
+  gazeTarget.x = (Math.random() * 2 - 1) * 9;
+  gazeTarget.y = (Math.random() * 2 - 1) * 4;
+  nextGazeShift = now + 1800 + Math.random() * 2400;
+}
+pickWanderTarget(performance.now());
+
+// ---- falling snow (this is a full scene — snow is welcome here) ----
+const flakes = [];
+function sizeSnow() {
+  snowCv.width = window.innerWidth;
+  snowCv.height = window.innerHeight;
+}
+sizeSnow();
+window.addEventListener('resize', sizeSnow);
+for (let i = 0; i < 46; i++) {
+  flakes.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2.4,
+                s: 0.008 + Math.random() * 0.02, drift: Math.random() * Math.PI * 2 });
+}
+function drawSnow(now) {
+  const w = snowCv.width, h = snowCv.height;
+  if (!w || !h) return;
+  snowCtx.clearRect(0, 0, w, h);
+  snowCtx.fillStyle = 'rgba(150,180,220,0.5)';
+  for (const f of flakes) {
+    f.y += f.s / 10;
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    const x = f.x * w + Math.sin(now / 1600 + f.drift) * 12;
+    snowCtx.beginPath();
+    snowCtx.arc(x, f.y * h, f.r, 0, Math.PI * 2);
+    snowCtx.fill();
+  }
+}
+
+// ---- main loop ----
+let lastMouthKey = '';
+let lastLaughDraw = 0;
+let lastGagCheck = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  SNOW.frames += 1;
+  const t = now / 1000;
+  const mode = visualMode(now);
+  const exprName = frameExpression(mode);
+  const ex = EXPRESSIONS[exprName] || EXPRESSIONS.neutral;
+  const quietFor = now - lastActivityAt;
+  // When the 3D layer is live it owns the pixels: all state
+  // computation below still runs (gag rotation, sleepy, the speech
+  // envelope -> SNOW.mouth), only the SVG/canvas rendering is
+  // skipped, and the frame's state is pumped to Snowman3D instead.
+  const use3D = !!window.__snow3dActive;
+
+  // local caption expiry
+  if (localCaption && now > localCaption.until && !playing) {
+    localCaption = null;
+    captionEl.textContent = '';
+    if (quietFor > 240000) setExpression('sleepy');
+    else if (mode === 'attract') setExpression('neutral');
+  }
+  // attract gags: only in a room quiet for a good stretch, captions
+  // only, and never while anything else owns the caption bar.
+  if (now - lastGagCheck > 1000) {
+    lastGagCheck = now;
+    if (mode === 'attract' && !playing && !localCaption && quietFor > 75000)
+      nextGag();
+    else if (mode === 'attract' && !localCaption && quietFor > 240000)
+      setExpression('sleepy');
+  }
+
+  // ---- gaze ----
+  if (!use3D) {
+  if (mode === 'attract' && now >= nextGazeShift) pickWanderTarget(now);
+  let tx = ex.gazeBias.x, ty = ex.gazeBias.y;
+  if (mode === 'attract') { tx += gazeTarget.x; ty += gazeTarget.y; }
+  if (mode === 'listening') { tx += leanDir * 7; ty += -1; }
+  gazePos.x += (tx - gazePos.x) * 0.055;
+  gazePos.y += (ty - gazePos.y) * 0.055;
+  gazeEl.setAttribute('transform',
+    'translate(' + gazePos.x.toFixed(1) + ' ' + gazePos.y.toFixed(1) + ')');
+  // parallax: the carrot sticks out, so it swings widest and tips;
+  // the mouth sits deeper in the snow and moves least.
+  noseEl.setAttribute('transform',
+    'translate(' + (gazePos.x * 1.45).toFixed(1) + ' ' + (gazePos.y * 1.3).toFixed(1) +
+    ') rotate(' + (gazePos.x * 0.10).toFixed(2) + ' 634 261)');
+  mouthGEl.setAttribute('transform',
+    'translate(' + (gazePos.x * 0.7).toFixed(1) + ' ' + (gazePos.y * 0.7).toFixed(1) + ')');
+  } // end if (!use3D) — gaze
+
+  // ---- blink (150ms triangular; sleepy slower and longer) ----
+  if (!use3D) {
+  let blinkScale = 1;
+  if (blinkStart < 0 && now >= nextBlink) blinkStart = now;
+  if (blinkStart >= 0) {
+    const blinkDur = exprName === 'sleepy' ? 320 : 150;
+    const p = (now - blinkStart) / blinkDur;
+    if (p >= 1) {
+      blinkStart = -1;
+      nextBlink = now + (exprName === 'sleepy' ? 1600 : 2300) + Math.random() * 3000;
+    } else {
+      blinkScale = 1 - Math.sin(Math.min(p, 1) * Math.PI) * 0.92;
+    }
+  }
+  const eyeTransform = (cx, rest) =>
+    'translate(' + cx + ' 240) scale(1 ' + (rest * blinkScale).toFixed(3) +
+    ') translate(-' + cx + ' -240)';
+  eyeL.setAttribute('transform', eyeTransform(617, ex.eyeL));
+  eyeR.setAttribute('transform', eyeTransform(663, ex.eyeR));
+
+  // ---- sleepy lids ----
+  const lidH = (ex.lid * 26).toFixed(1);
+  lidL.setAttribute('height', lidH);
+  lidR.setAttribute('height', lidH);
+
+  // ---- head tilt (thinking leans his head; gaze drags it a touch) ----
+  const tiltTarget = gazePos.x * 0.10 + (mode === 'thinking' ? 2.4 : 0);
+  headTiltPos += (tiltTarget - headTiltPos) * 0.06;
+  headEl.setAttribute('transform',
+    'rotate(' + headTiltPos.toFixed(2) + ' 640 300)');
+
+  // ---- body: sway / lean / bob / hop ----
+  let sway = Math.sin(t * (2 * Math.PI / 9)) * (mode === 'attract' ? 0.55 : 0.3);
+  if (mode === 'listening') sway += leanDir * 1.15;
+  let bobY = 0;
+  if (mode === 'speaking') bobY = -SNOW.mouth * 2.5;
+  if (hopT0 >= 0) {
+    const p = (now - hopT0) / 700;
+    if (p >= 1) hopT0 = -1;
+    else bobY -= Math.sin(p * Math.PI) * 12;
+  }
+  snowmanEl.setAttribute('transform',
+    'translate(0 ' + bobY.toFixed(2) + ') rotate(' + sway.toFixed(2) + ' 640 692)');
+  } // end if (!use3D) — blink/lids/tilt/body
+
+  // ---- arms: wave (greeting + occasional attract wave) ----
+  // The wave SCHEDULE stays live in 3D mode: triggerWave() forwards
+  // each wave to the 3D layer. Only the SVG arm rendering is guarded.
+  if (mode === 'attract' && now > nextWaveAt) {
+    triggerWave();
+    nextWaveAt = now + 16000 + Math.random() * 12000;
+  }
+  if (!use3D) {
+  let armTarget = 0;
+  if (now < waveUntil)
+    armTarget = -112 + Math.sin((now - waveT0) * (2 * Math.PI / 850)) * 16;
+  armAng += (armTarget - armAng) * 0.22;
+  armREl.setAttribute('transform', 'rotate(' + armAng.toFixed(1) + ' 714 398)');
+  armLEl.setAttribute('transform',
+    'rotate(' + (Math.sin(t * 0.7) * 1.5).toFixed(2) + ' 566 398)');
+  } // end if (!use3D) — arms
+
+  // ---- scarf tail: idle sway + occasional flutter (and a small
+  // flutter while he talks — he's animated when he speaks) ----
+  if (!use3D) {
+  if (now > nextFlutterAt) {
+    flutterT0 = now;
+    nextFlutterAt = now + 26000 + Math.random() * 20000;
+  }
+  let flutter = 0;
+  if (flutterT0 >= 0) {
+    const p = (now - flutterT0) / 2200;
+    if (p >= 1) flutterT0 = -1;
+    else flutter = Math.sin(p * Math.PI) * Math.sin(t * 10) * 3.5;
+  }
+  if (mode === 'speaking') flutter += Math.sin(t * 7) * 0.8;
+  scarfEl.setAttribute('transform',
+    'rotate(' + (Math.sin(t * 1.25) * 2.2 + flutter).toFixed(2) + ' 700 338)');
+  } // end if (!use3D) — scarf
+
+  // ---- mouth: envelope-driven while a line plays ----
+  // The envelope -> SNOW.mouth computation ALWAYS runs (the 3D pump
+  // reads SNOW.mouth); only drawMouth() is 2D-only.
+  if (SNOW.speech) {
+    const s = SNOW.speech;
+    const ct = (s.mode === 'audio' && currentAudio)
+      ? currentAudio.currentTime : (now - s.t0) / 1000;
+    const idx = Math.floor(ct / 0.06);
+    let amp = 0;
+    if (idx >= 0 && idx < s.env.length) amp = s.env[idx];
+    if (s.mode !== 'audio' && ct > s.env.length * 0.06 + 0.3) SNOW.speech = null;
+    SNOW.mouth += (amp - SNOW.mouth) * (amp > SNOW.mouth ? 0.55 : 0.30);
+    if (SNOW.mouth < 0.003 && !SNOW.speech) SNOW.mouth = 0;
+    if (!use3D) drawMouth(SNOW.mouth);
+    lastMouthKey = 'speech';
+  } else if (exprName === 'laughing') {
+    if (now - lastLaughDraw > 120) {
+      lastLaughDraw = now;
+      if (!use3D) drawMouth(0.45 + 0.35 * (Math.sin(now / 130) * 0.5 + 0.5));
+    }
+    lastMouthKey = 'laughing';
+  } else {
+    const key = exprName;
+    if (key !== lastMouthKey) { if (!use3D) drawMouth(); lastMouthKey = key; }
+  }
+
+  if (!use3D) drawSnow(now);
+
+  // ---- 3D pump: forward this frame's state to Snowman3D ----
+  if (use3D && window.__snowPump3D) window.__snowPump3D(mode, exprName, now);
+}
+requestAnimationFrame(loop);
+
+// A tap on the scene earns a wave (harmless in the bot; handy when
+// Howard previews the page directly on the display).
+document.getElementById('stage').addEventListener('click', () => {
+  triggerWave();
+  noteActivity();
+});
+
+// ---- wake lock (best effort, same as the phone app; the existing
+// stage carries no reload watchdog and neither does this page) ----
+try {
+  const requestWakeLock = () => {
+    if ('wakeLock' in navigator) {
+      navigator.wakeLock.request('screen').catch(() => {});
+    }
+  };
+  requestWakeLock();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
+} catch (e) { /* kiosk settings carry it */ }
+
+drawMouth();
+
+// Debug/test handle — the local harness drives the stage through
+// this (mirrors window.__lashPuppet on stage.html).
+window.__snowmanStage = {
+  snow: SNOW,
+  queue,
+  isPlaying: () => playing,
+  caption: () => captionEl.textContent,
+  heard: () => heardEl.textContent,
+  mode: () => visualMode(performance.now()),
+  expression: () => frameExpression(visualMode(performance.now())),
+  baseExpression: () => expression,
+  mouthHTML: () => mouthEl.innerHTML,
+  armTransform: () => armREl.getAttribute('transform'),
+  snowShow, setExpression, triggerWave, nextGag, stopPlayback,
+  noteHeard,
+};
+
+</script>
+<script type="module">
+/*
+ * 3D visual layer bootstrap. Dynamic import so a failure (no
+ * WebGL, module missing, bot browser quirk) can never take down
+ * the classic script above: any error leaves the verified 2D SVG
+ * scene running, with audio and captions untouched. On success the
+ * stage gets .gl-on (2D layers retire) and window.__snow3dActive
+ * flips loop() into state-only mode; the pump below forwards each
+ * frame's mode / expression / mouth level / attention to the 3D
+ * instance. Waves reach 3D through triggerWave()'s own hook.
+ */
+(async () => {
+  try {
+    const mod = await import('./snowman3d.js');
+    const inst = mod.createSnowman3D(document.getElementById('gl3d'));
+    if (!inst) return;                       // no WebGL — 2D carries it
+    window.__snow3d = inst;
+    window.__snowPump3D = (mode, exprName, now) => {
+      inst.setState(mode === 'attract' ? 'idle' : mode);
+      inst.setExpression(exprName);
+      let lvl = 0;
+      if (mode === 'speaking') lvl = SNOW.mouth;
+      else if (exprName === 'laughing')
+        lvl = 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(now / 130));
+      inst.setMouthLevel(lvl);
+      inst.setAttention(mode === 'listening' ? leanDir : 0);
+    };
+    // Retire the 2D scene only once the 3D layer has actually
+    // painted a frame (shader compiles can take a moment on a
+    // kiosk laptop), so the swap never shows a blank stage. If it
+    // never paints, dispose it and stay on the 2D scene.
+    const giveUpAt = Date.now() + 6000;
+    const waitReady = () => {
+      if (inst.ready) {
+        document.getElementById('stage').classList.add('gl-on');
+        window.__snow3dActive = true;
+      } else if (Date.now() < giveUpAt) {
+        setTimeout(waitReady, 200);
+      } else {
+        window.__snow3d = null;
+        window.__snowPump3D = null;
+        try { inst._dispose(); } catch (e) { /* stay on 2D */ }
+      }
+    };
+    waitReady();
+  } catch (e) { /* 2D SVG scene remains the stage — by design */ }
+})();
+</script>
+</body>
+</html>
