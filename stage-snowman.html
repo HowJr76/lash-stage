@@ -678,7 +678,7 @@ async function playNext() {
       u.onend = () => {
         if (upCh) upCh.publish('control',
           {type: 'speech_done', seq: item.seq, ok: true});
-        donePlaying(item);
+        donePlaying(item, true);
       };
       u.onerror = (ev) => {
         if (upCh) upCh.publish('control',
@@ -698,7 +698,7 @@ async function playNext() {
     let url = item.audio_url;
     if (item.gh_audio_path) url = await ghRawObjectURL(item.gh_audio_path);
     currentAudio = new Audio(url);
-    currentAudio.onended = () => donePlaying(item);
+    currentAudio.onended = () => donePlaying(item, true);
     currentAudio.onerror = () => donePlaying(item);
     lineStart(item);
     await currentAudio.play();
@@ -707,12 +707,19 @@ async function playNext() {
     showCaption(item);
   } catch (e) { donePlaying(item); }
 }
-function donePlaying(item) {
+function donePlaying(item, playedFully) {
   // Played out in full: the caption stays — it was actually said.
   playing = false;
   currentItem = null;
   currentAudio = null;
   lineEnd();
+  // A line delivered under the laughing expression earns a small
+  // physical button in 3D — a laugh at his own joke, or a belly
+  // pat — alternating. Only on lines that actually played out.
+  if (playedFully && expression === 'laughing') {
+    laughAlt = !laughAlt;
+    forwardGesture(laughAlt ? 'laugh' : 'bellyPat');
+  }
   snowShow('idle');
   setStatus('listening');
   noteActivity();
@@ -903,6 +910,16 @@ function triggerWave() {
   if (window.__snow3d) window.__snow3d.wave();
 }
 
+// 3D gesture forwarding (upgrade pass): the 3D layer grew a
+// gesture vocabulary (laugh, bellyPat, lookAtCamera, …). Forwarded
+// only when the instance exists AND speaks gestures — the 2D scene
+// and older stubs simply never see them.
+function forwardGesture(name) {
+  if (window.__snow3d && window.__snow3d.gesture) window.__snow3d.gesture(name);
+}
+let nextLookAtAt = performance.now() + 30000 + Math.random() * 20000;
+let laughAlt = false;
+
 function visualMode(now) {
   if (playing) return 'speaking';
   if (now < thinkUntil) return 'thinking';
@@ -1062,6 +1079,12 @@ function loop(now) {
   if (mode === 'attract' && now > nextWaveAt) {
     triggerWave();
     nextWaveAt = now + 16000 + Math.random() * 12000;
+  }
+  // Idle fourth-wall beat for the 3D layer: every ~45–90 s of
+  // attract he finds the camera and holds its eye for a moment.
+  if (mode === 'attract' && now > nextLookAtAt) {
+    forwardGesture('lookAtCamera');
+    nextLookAtAt = now + 45000 + Math.random() * 45000;
   }
   if (!use3D) {
   let armTarget = 0;

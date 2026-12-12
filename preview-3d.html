@@ -43,10 +43,16 @@ On the Meet stage, the 2D snowman carries the show in that case — captions and
 <script type="module">
 /*
  * Standalone preview of snowman3d.js — the same module the Meet
- * stage loads, driven here by a small demo loop instead of the
- * stage transports: idle gags rotate on the captions, and every so
- * often he listens, thinks, waves, and delivers a line with the
- * mouth animated. No Ably, no GitHub mailbox, no Recall.
+ * stage loads, driven here by a choreographed ROUTINE instead of
+ * the stage transports. The routine loops (~67 s): he drifts on
+ * idle gags, NOTICES the camera (look, double-take), waves hello,
+ * tells a gag with timing (setup, thinking beat, punchline, laugh
+ * at his own joke), takes a visitor moment (hears, leans, thinks,
+ * replies), does a physical bit (snowCatch, alternating with a
+ * shiver + belly pat), works the campaign (smug line, shrug, a
+ * little dance), bows, and settles back to idle. Lines are from
+ * the project repertoire (snowman-app/repertoire.js). No Ably, no
+ * GitHub mailbox, no Recall.
  */
 import { createSnowman3D } from './snowman3d.js';
 
@@ -58,29 +64,32 @@ if (!snow) {
   document.getElementById('fallback').style.display = 'grid';
   document.getElementById('hint').style.display = 'none';
 } else {
-  const GAGS = [
-    "I'm a snowman working indoors. Every shift is a leap of faith.",
-    "Netflix cancels things after one season. I'm in my first season. I think about this a lot.",
-    "I never call out. I never clock out. HR has questions. HR has no answers.",
-    "My whole body is snow and optimism. The optimism is load-bearing.",
-    "Skip intro? I am the intro. People walk right past me to get to the show.",
-    "My retirement plan is a puddle with good memories.",
-    "I buffer when I'm nervous. Watch my eyes. See? Buffering.",
-    "Vote for the snowman with a memory. I remember every voter. Not a threat. A feature."
-  ];
-  const SPOKEN = [
+  // ---- material, from the project repertoire ----
+  const GREETINGS = [
     "Oh good, a person. My favorite kind of weather.",
-    "Hi. Yes, the face moves. No, you're not imagining it. I'm Chill.",
-    "Tell me your name and I'll remember it all week. That's my party trick.",
     "Welcome to my corner. It's the coldest seat in the House and I guard it proudly."
   ];
-  const HEARD = [
-    "A guest: Is that snowman… talking?",
-    "A guest: Okay, the snowman is looking at me.",
-    "A guest: Does he take song requests?"
+  const REPLY = "Hi. Yes, the face moves. No, you're not imagining it. I'm Chill.";
+  const GAG_SETUP = "Netflix cancels things after one season. I'm in my first season.";
+  const GAG_PUNCH = "I think about this a lot.";
+  const HEARD = "A guest: Is that snowman… talking?";
+  const CAMPAIGN = "Vote for the snowman with a memory. I remember every voter. Not a threat. A feature.";
+  const BOW_LINE = "Voting starts December 21st. I'm the only candidate who can't leave the building. That's commitment.";
+  const CATCH_LINE = "Snowfall. My favorite snack. Don't judge.";
+  const SHIVER_LINE = "Somebody opened a door and I felt a breeze and hope. Then it closed.";
+  const IDLE_GAGS = [
+    "I'm a snowman working indoors. Every shift is a leap of faith.",
+    "My retirement plan is a puddle with good memories.",
+    "I never call out. I never clock out. HR has questions. HR has no answers.",
+    "Skip intro? I am the intro. People walk right past me to get to the show.",
+    "I buffer when I'm nervous. Watch my eyes. See? Buffering.",
+    "My whole body is two wire globes and optimism. The optimism is load-bearing.",
+    "I'd take the crew survey, but my hands are decorative. Put me down as 'strongly agree.'",
+    "I check the weather like people check stocks. Down is good. Down is great."
   ];
-  const GAG_EXPRESSIONS = ['happy', 'laughing', 'wink', 'smug', 'curious', 'happy'];
-  let gagIdx = 0, spokenIdx = 0, heardIdx = 0, attention = 1;
+  const IDLE_EXPRESSIONS = ['happy', 'wink', 'smug', 'curious'];
+
+  let loopCount = 0, gagIdx = 0, attention = 1;
   let mouthTimer = null;
 
   function stopMouth() {
@@ -91,59 +100,125 @@ if (!snow) {
   // the same cadence the bridge's real envelope arrives at.
   function startMouth() {
     stopMouth();
-    let seed = 7;
+    let seed = 7 + loopCount * 131;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     mouthTimer = setInterval(() => {
       snow.setMouthLevel(rnd() < 0.22 ? 0.05 : 0.3 + rnd() * 0.65);
     }, 60);
   }
 
-  function idleBeat() {
-    snow.setState('idle');
-    snow.setExpression(GAG_EXPRESSIONS[gagIdx % GAG_EXPRESSIONS.length]);
-    captionEl.textContent = GAGS[gagIdx % GAGS.length];
-    heardEl.textContent = '';
-    gagIdx++;
-  }
-
-  function listenBeat(next) {
-    snow.setState('listening');
-    snow.setExpression('curious');
-    snow.setAttention(attention);
-    attention = -attention;
-    heardEl.textContent = HEARD[heardIdx % HEARD.length];
-    heardIdx++;
-    captionEl.textContent = '';
-    setTimeout(next, 3000);
-  }
-
-  function thinkBeat(next) {
-    snow.setState('thinking');
-    snow.setExpression('thinking');
-    setTimeout(next, 2400);
-  }
-
-  function speakBeat(next) {
+  // A spoken line: speaking state, caption up, envelope mouth,
+  // then back to idle when the line's time runs out.
+  function speak(text, expr, ms) {
     snow.setState('speaking');
-    snow.setExpression('happy');
+    snow.setExpression(expr);
     heardEl.textContent = '';
-    captionEl.textContent = SPOKEN[spokenIdx % SPOKEN.length];
-    spokenIdx++;
+    captionEl.textContent = text;
     startMouth();
-    setTimeout(() => { stopMouth(); next(); }, 3400);
+    setTimeout(() => { stopMouth(); snow.setState('idle'); }, ms);
+  }
+  const speakMs = text => Math.max(2300, Math.min(6000, text.length * 78));
+
+  function idleGag(withGesture) {
+    snow.setState('idle');
+    snow.setExpression(IDLE_EXPRESSIONS[gagIdx % IDLE_EXPRESSIONS.length]);
+    heardEl.textContent = '';
+    captionEl.textContent = IDLE_GAGS[gagIdx % IDLE_GAGS.length];
+    gagIdx++;
+    if (withGesture) setTimeout(() => snow.gesture('scarfAdjust'), 1600);
   }
 
-  // Demo loop: gag → gag → listen → think → speak → gag …
-  function cycle(step) {
-    if (step % 5 === 2) listenBeat(() => cycle(step + 1));
-    else if (step % 5 === 3) thinkBeat(() => cycle(step + 1));
-    else if (step % 5 === 4) speakBeat(() => cycle(step + 1));
-    else { idleBeat(); setTimeout(() => cycle(step + 1), 6000); }
+  // ---- the routine: [step duration ms, action] ----
+  const STEPS = [
+    [6800, () => idleGag(false)],
+    // he notices the camera — a look, then a double-take
+    [2500, () => {
+      captionEl.textContent = ''; heardEl.textContent = '';
+      snow.gesture('lookAtCamera');
+    }],
+    [2000, () => snow.gesture('doubleTake')],
+    // waves hello with a greeting line
+    [4800, () => {
+      snow.gesture('wave');
+      speak(GREETINGS[loopCount % GREETINGS.length], 'happy',
+            speakMs(GREETINGS[loopCount % GREETINGS.length]));
+    }],
+    // a gag with timing: written setup…
+    [3200, () => {
+      snow.setState('idle');
+      snow.setExpression('curious');
+      captionEl.textContent = GAG_SETUP;
+    }],
+    // …a beat of thinking face…
+    [1800, () => {
+      snow.setState('thinking');
+      snow.setExpression('thinking');
+      captionEl.textContent = '…';
+    }],
+    // …the punchline, spoken, and he laughs at his own joke
+    [4600, () => {
+      speak(GAG_PUNCH, 'happy', 2400);
+      setTimeout(() => snow.gesture('laugh'), 1050);
+    }],
+    // a visitor moment: hears, leans in…
+    [3400, () => {
+      snow.setState('listening');
+      snow.setExpression('curious');
+      snow.setAttention(attention);
+      attention = -attention;
+      heardEl.textContent = HEARD;
+      captionEl.textContent = '';
+    }],
+    // …thinks…
+    [2200, () => {
+      snow.setState('thinking');
+      snow.setExpression('thinking');
+    }],
+    // …and replies, pointing right at the camera
+    [5600, () => {
+      snow.gesture('pointAtCamera');
+      speak(REPLY, 'happy', speakMs(REPLY));
+    }],
+    // a physical bit — snowCatch on even loops, shiver + belly
+    // pat on odd ones
+    [6200, () => {
+      snow.setState('idle');
+      snow.setExpression('happy');
+      heardEl.textContent = '';
+      if (loopCount % 2 === 0) {
+        captionEl.textContent = CATCH_LINE;
+        snow.gesture('snowCatch');
+      } else {
+        captionEl.textContent = SHIVER_LINE;
+        snow.gesture('shiver');
+        setTimeout(() => snow.gesture('bellyPat'), 2700);
+      }
+    }],
+    // the campaign: smug line, a shrug, and a groove to close it
+    [7200, () => {
+      speak(CAMPAIGN, 'smug', speakMs(CAMPAIGN));
+      setTimeout(() => snow.gesture('shrug'), 1400);
+      setTimeout(() => snow.gesture('dance'), 3100);
+      setTimeout(() => snow.stopGesture('dance'), 5800);
+    }],
+    // a bow for the road
+    [3600, () => {
+      snow.setState('idle');
+      snow.setExpression('happy');
+      captionEl.textContent = BOW_LINE;
+      snow.gesture('bow');
+    }],
+    [7000, () => idleGag(true)],
+    [7000, () => idleGag(false)]
+  ];
+
+  function runStep(i) {
+    if (i >= STEPS.length) { loopCount++; i = 0; }
+    const [dur, fn] = STEPS[i];
+    fn();
+    setTimeout(() => runStep(i + 1), dur);
   }
-  idleBeat();
-  setTimeout(() => snow.wave(), 1200);
-  setInterval(() => snow.wave(), 19000);
-  setTimeout(() => cycle(1), 6000);
+  runStep(0);
 }
 </script>
 </body>
