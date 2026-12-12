@@ -38,6 +38,8 @@
  *                           //   shiver bellyPat scarfAdjust
  *                           //   lookAtCamera snowCatch doubleTake
  *                           //   bow dance (loop; stopGesture ends)
+ *                           //   take startle headShake jawDrop
+ *                           //   browWiggle
  *   s.stopGesture(name)     // end a looping gesture (dance)
  *   s.start() / s.stop()
  *   s.ready                 // true once the first frame rendered
@@ -46,26 +48,43 @@
  * DYNAMIC resolution scaling — sustained fps below ~45 steps the
  * ratio down toward 1.25, recovered headroom steps it back up, so
  * an hours-long Meet on a modest laptop keeps its frame rate.
+ *
+ * Style (Hanna-Barbera pass): Chill is CEL-SHADED (MeshToonMaterial
+ * + a 4-step gradient map) with inverted-hull cartoon outlines, so
+ * he reads as a drawing living in the softly-lit 3D scene. His
+ * timing is HB too: poses HOLD, then POP — gaze shifts and
+ * expression changes snap in 2–3 frames with a squash pulse, and
+ * the gesture engine has a snap easing family plus full cartoon
+ * TAKES (eye bulge to 1.5×, jaw drop, head-shake rattle). He wears
+ * his Netflix House crew kit: a red knit beanie with a white N on
+ * the cuff, a Netflix-red scarf, and a CHILL crew badge on a
+ * lanyard.
  */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // Expressions — the 2D stage build's set, translated to 3D and
-// widened: mouth coals follow the coalArc formula (curve/smirk),
-// eyes take per-eye rest scales, lid lowers the eyes, gazeBias
-// steers the head, tiltL/tiltR angle the eyes (the eyebrow
-// equivalent — mischief, skepticism), cheek raises the cheeks.
+// widened TWICE (the HB pass doubled the deltas): mouth coals
+// follow the coalArc formula (curve/smirk) with a per-expression
+// spread; eyes take per-eye rest scales; lid lowers the eyes;
+// gazeBias steers the head; tiltL/tiltR angle the eyes; cheek
+// raises the cheeks. browYL/browYR raise the two brow slugs and
+// browTiltL/browTiltR slant them (for the left brow, negative
+// rotation.z drops the INNER end = furrow; mirrored on the
+// right). arcs=1 swaps the coal eye balls for ∩ ∩ happy-arc
+// line eyes. smug's mouth is 'line' — a flat unimpressed row of
+// coals, one corner lifted by the smirk.
 const EXPRESSIONS = {
-  neutral:   { mouth: 'arc',  curve: 3,   lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, tiltL: 0,     tiltR: 0,     cheek: 0.15, gazeBias: { x: 0,  y: 0 } },
-  happy:     { mouth: 'arc',  curve: 7,   lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, tiltL: 0.10,  tiltR: -0.10, cheek: 0.7,  gazeBias: { x: 0,  y: 0 } },
-  laughing:  { mouth: 'open', curve: 0,   lid: 0.15, eyeL: 0.92, eyeR: 0.92, smirk: 0, tiltL: 0.14,  tiltR: -0.14, cheek: 1,    gazeBias: { x: 0,  y: -1 } },
-  thinking:  { mouth: 'flat', curve: 0,   lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, tiltL: 0.10,  tiltR: 0.10,  cheek: 0.1,  gazeBias: { x: 7,  y: -4 } },
-  surprised: { mouth: 'o',    curve: 0,   lid: 0,    eyeL: 1.14, eyeR: 1.14, smirk: 0, tiltL: 0,     tiltR: 0,     cheek: 0,    gazeBias: { x: 0,  y: -2 } },
-  sleepy:    { mouth: 'yawn', curve: 0,   lid: 0.62, eyeL: 1,    eyeR: 1,    smirk: 0, tiltL: -0.06, tiltR: 0.06,  cheek: 0.1,  gazeBias: { x: 0,  y: 2 } },
-  wink:      { mouth: 'arc',  curve: 6,   lid: 0,    eyeL: 1,    eyeR: 0.07, smirk: 2, tiltL: 0,     tiltR: -0.16, cheek: 0.55, gazeBias: { x: 0,  y: 0 } },
-  smug:      { mouth: 'arc',  curve: 5,   lid: 0.28, eyeL: 0.94, eyeR: 0.94, smirk: 5, tiltL: -0.22, tiltR: -0.22, cheek: 0.4,  gazeBias: { x: 3,  y: 1 } },
-  curious:   { mouth: 'arc',  curve: 1.5, lid: 0,    eyeL: 1.06, eyeR: 1.06, smirk: 0, tiltL: 0.20,  tiltR: -0.05, cheek: 0.25, gazeBias: { x: -6, y: -3 } }
+  neutral:   { mouth: 'arc',  curve: 3,   lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, spread: 0.24, tiltL: 0,     tiltR: 0,     cheek: 0.15, gazeBias: { x: 0,  y: 0 },  browYL: 0,      browYR: 0,      browTiltL: 0.05,  browTiltR: -0.05, arcs: 0 },
+  happy:     { mouth: 'arc',  curve: 7.5, lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, spread: 0.31, tiltL: 0.10,  tiltR: -0.10, cheek: 0.75, gazeBias: { x: 0,  y: 0 },  browYL: 0.030,  browYR: 0.030,  browTiltL: 0.17,  browTiltR: -0.17, arcs: 1 },
+  laughing:  { mouth: 'open', curve: 0,   lid: 0.10, eyeL: 0.95, eyeR: 0.95, smirk: 0, spread: 0.24, tiltL: 0.14,  tiltR: -0.14, cheek: 1,    gazeBias: { x: 0,  y: -1 }, browYL: 0.034,  browYR: 0.034,  browTiltL: 0.19,  browTiltR: -0.19, arcs: 1 },
+  thinking:  { mouth: 'flat', curve: 0,   lid: 0,    eyeL: 1,    eyeR: 1,    smirk: 0, spread: 0.20, tiltL: 0.10,  tiltR: 0.10,  cheek: 0.1,  gazeBias: { x: 7,  y: -4 }, browYL: 0.004,  browYR: 0.004,  browTiltL: -0.30, browTiltR: 0.30,  arcs: 0 },
+  surprised: { mouth: 'o',    curve: 0,   lid: 0,    eyeL: 1.22, eyeR: 1.22, smirk: 0, spread: 0.24, tiltL: 0,     tiltR: 0,     cheek: 0,    gazeBias: { x: 0,  y: -2 }, browYL: 0.048,  browYR: 0.048,  browTiltL: 0.22,  browTiltR: -0.22, arcs: 0 },
+  sleepy:    { mouth: 'yawn', curve: 0,   lid: 0.70, eyeL: 1,    eyeR: 1,    smirk: 0, spread: 0.20, tiltL: -0.06, tiltR: 0.06,  cheek: 0.1,  gazeBias: { x: 0,  y: 2 },  browYL: -0.026, browYR: -0.026, browTiltL: 0.03,  browTiltR: -0.03, arcs: 0 },
+  wink:      { mouth: 'arc',  curve: 6,   lid: 0,    eyeL: 1,    eyeR: 0.07, smirk: 2, spread: 0.27, tiltL: 0,     tiltR: -0.16, cheek: 0.55, gazeBias: { x: 0,  y: 0 },  browYL: 0.014,  browYR: 0.022,  browTiltL: 0.10,  browTiltR: -0.08, arcs: 0 },
+  smug:      { mouth: 'line', curve: 0,   lid: 0.42, eyeL: 0.94, eyeR: 0.94, smirk: 5, spread: 0.27, tiltL: -0.22, tiltR: -0.22, cheek: 0.4,  gazeBias: { x: 3,  y: 1 },  browYL: 0.032,  browYR: -0.008, browTiltL: 0.12,  browTiltR: 0.30,  arcs: 0 },
+  curious:   { mouth: 'arc',  curve: 1.5, lid: 0,    eyeL: 1.12, eyeR: 1.12, smirk: 0, spread: 0.22, tiltL: 0.20,  tiltR: -0.05, cheek: 0.25, gazeBias: { x: -6, y: -3 }, browYL: 0.036,  browYR: -0.002, browTiltL: 0.14,  browTiltR: 0.22,  arcs: 0 }
 };
 const EXPR_ALIASES = { bigSmile: 'laughing', laugh: 'laughing', bigsmile: 'laughing' };
 
@@ -82,6 +101,15 @@ const easeOutBack = x => {
   x = clamp01(x);
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 };
+// Hanna-Barbera timing: HOLD the pose… hold… then POP to the next
+// one. snapStep(x, move) stays at 0 for the (1-move) fraction of
+// the interval, then ssteps across the remaining `move` slice —
+// at move=0.25 a 0.3 s beat holds for ~0.22 s and moves in ~0.08 s
+// (about 2–3 frames of travel at the settle end of the curve).
+const snapStep = (x, move = 0.25) => sstep((clamp01(x) - (1 - move)) / move);
+// A one-beat pulse: up fast, down a touch slower (squash pops,
+// brow jumps, landing dips drawn as positive values).
+const pulse = x => Math.sin(clamp01(x) * Math.PI);
 
 function softCircleTexture(inner, outer) {
   const c = document.createElement('canvas');
@@ -115,14 +143,111 @@ function skyTexture() {
   c.width = 4; c.height = 256;
   const g = c.getContext('2d');
   const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#5f9fd8');
-  grad.addColorStop(0.45, '#a8cdf2');
+  grad.addColorStop(0.0, '#4b93da');
+  grad.addColorStop(0.45, '#9ec8f2');
   grad.addColorStop(0.72, '#dceefc');
   grad.addColorStop(1.0, '#f4f9ff');
   g.fillStyle = grad;
   g.fillRect(0, 0, 4, 256);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// The Netflix N, drawn as plain canvas paths: two stems and a
+// diagonal ribbon whose edges bow slightly upward — the arch in
+// the real mark. Drawn white on transparency so the same glyph
+// serves the beanie cuff (big) and the scarf tail (small).
+function netflixNTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = '#ffffff';
+  // left stem
+  g.fillRect(52, 34, 42, 188);
+  // right stem
+  g.fillRect(162, 34, 42, 188);
+  // diagonal ribbon, top-left to bottom-right, edges bowed up
+  g.beginPath();
+  g.moveTo(94, 34);
+  g.quadraticCurveTo(128, 22, 162, 40);
+  g.lineTo(162, 116);
+  g.quadraticCurveTo(128, 96, 94, 110);
+  g.closePath();
+  g.fill();
+  // ribbon shading pass: a soft darker wedge low on the ribbon,
+  // the fold shadow in the real mark
+  g.fillStyle = 'rgba(0,0,0,0.16)';
+  g.beginPath();
+  g.moveTo(94, 110);
+  g.quadraticCurveTo(128, 96, 162, 116);
+  g.lineTo(162, 222);
+  g.lineTo(94, 222);
+  g.closePath();
+  g.fill();
+  g.fillStyle = '#ffffff';
+  g.fillRect(52, 34, 42, 188);   // re-lay the left stem over the wedge
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Knit ribs for the beanie: vertical stripes, base colour carried
+// in the texture so the toon material's colour can stay white.
+function knitTexture(base, groove, ribPx, periodPx) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = base;
+  g.fillRect(0, 0, 256, 64);
+  g.fillStyle = groove;
+  for (let x = 0; x < 256; x += periodPx) g.fillRect(x, 0, ribPx, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+// Chill's crew badge face: dark badge, red NETFLIX HOUSE header
+// band, CHILL in big white, CREW under it. Drawn once on canvas.
+function badgeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 336;
+  const g = c.getContext('2d');
+  g.fillStyle = '#171a21';
+  g.fillRect(0, 0, 256, 336);
+  g.strokeStyle = 'rgba(255,255,255,0.20)';
+  g.lineWidth = 4;
+  g.strokeRect(5, 5, 246, 326);
+  // header band
+  g.fillStyle = '#e50914';
+  g.fillRect(0, 0, 256, 62);
+  g.fillStyle = '#ffffff';
+  g.font = '700 27px Arial, sans-serif';
+  g.textAlign = 'center';
+  g.fillText('NETFLIX HOUSE', 128, 41);
+  // a little snowman mark: three stacked dots with a carrot tick
+  g.beginPath(); g.arc(128, 108, 13, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(128, 86, 9, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#f5821f';
+  g.beginPath();
+  g.moveTo(136, 84); g.lineTo(152, 88); g.lineTo(136, 91);
+  g.closePath(); g.fill();
+  // the name
+  g.fillStyle = '#ffffff';
+  g.font = '800 64px Arial, sans-serif';
+  g.fillText('CHILL', 128, 196);
+  g.font = '600 25px Arial, sans-serif';
+  g.fillStyle = '#aeb9c4';
+  g.fillText('C R E W', 128, 240);
+  g.font = '500 17px Arial, sans-serif';
+  g.fillStyle = '#77828d';
+  g.fillText('SNOWMAN DIVISION', 128, 300);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -178,7 +303,7 @@ export function createSnowman3D(container, opts) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.12;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -201,8 +326,8 @@ export function createSnowman3D(container, opts) {
 
   // ---- lights: warm key, cool fill, sky/ground bounce, and a
   // cool rim from behind so Chill separates from the scene ----
-  scene.add(new THREE.HemisphereLight(0xcfe4ff, 0xf4f8ff, 0.85));
-  const key = new THREE.DirectionalLight(0xffe2b0, 1.7);
+  scene.add(new THREE.HemisphereLight(0xcfe4ff, 0xf4f8ff, 0.92));
+  const key = new THREE.DirectionalLight(0xffe2b0, 1.85);
   key.position.set(7, 10, 5);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -226,20 +351,45 @@ export function createSnowman3D(container, opts) {
   scene.add(sky);
 
   // ---- shared materials ----
-  const snowMat  = new THREE.MeshStandardMaterial({ color: 0xf7fafc, roughness: 0.88, metalness: 0.0 });
-  const coalMat  = new THREE.MeshStandardMaterial({ color: 0x1d1f24, roughness: 0.38, metalness: 0.12 });
-  const carrotMat = new THREE.MeshStandardMaterial({ color: 0xf5821f, roughness: 0.62 });
-  const scarfMat = new THREE.MeshStandardMaterial({ color: 0xc23a30, roughness: 0.92 });
-  const scarfDark = new THREE.MeshStandardMaterial({ color: 0x9e2b23, roughness: 0.92 });
+  // Chill himself is CEL-SHADED: MeshToonMaterial quantised by a
+  // 4-step gradient map, so his snow, coal, carrot, scarf and hat
+  // shade in flat cartoon bands while the environment keeps its
+  // soft standard lighting — the contrast makes him pop out of
+  // the scene like a drawing that walked into a photograph.
+  const toonSteps = new THREE.DataTexture(
+    new Uint8Array([100, 165, 225, 255]), 4, 1, THREE.RedFormat);
+  toonSteps.minFilter = THREE.NearestFilter;
+  toonSteps.magFilter = THREE.NearestFilter;
+  toonSteps.generateMipmaps = false;
+  toonSteps.needsUpdate = true;
+  const toon = params => new THREE.MeshToonMaterial(
+    Object.assign({ gradientMap: toonSteps }, params));
+  // Inverted-hull cartoon outlines: a slightly larger copy of a
+  // mesh in BackSide charcoal, added as the mesh's child so every
+  // scale/pose the mesh takes (breathing, squash, smear) carries
+  // its outline with it.
+  const outlineMat = new THREE.MeshBasicMaterial({ color: 0x33261e, side: THREE.BackSide });
+  function addOutline(mesh, s) {
+    const o = new THREE.Mesh(mesh.geometry, outlineMat);
+    o.scale.setScalar(s || 1.045);
+    mesh.add(o);
+    return o;
+  }
+  const snowMat  = toon({ color: 0xf7fafc });
+  const coalMat  = toon({ color: 0x23252c });
+  const browMat  = toon({ color: 0x2b2019 });
+  const carrotMat = toon({ color: 0xff7d1a });
+  const scarfMat = toon({ color: 0xe50914 });          // Netflix red
+  const scarfDark = toon({ color: 0x9d060e });
   const woodMat  = new THREE.MeshStandardMaterial({ color: 0x8a5a36, roughness: 0.9 });
   const woodDark = new THREE.MeshStandardMaterial({ color: 0x4a3220, roughness: 0.9 });
   const roofMat  = new THREE.MeshStandardMaterial({ color: 0x64452e, roughness: 0.95 });
   const brickMat = new THREE.MeshStandardMaterial({ color: 0x9a5548, roughness: 0.95 });
-  const pineMat  = new THREE.MeshStandardMaterial({ color: 0x2f5d3a, roughness: 1.0 });
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1.0 });
-  const mouthMat = new THREE.MeshStandardMaterial({ color: 0x5a2d27, roughness: 0.7 });
-  const tongueMat = new THREE.MeshStandardMaterial({ color: 0xa04a44, roughness: 0.7 });
-  const cheekMat = new THREE.MeshStandardMaterial({ color: 0xf6a8b8, roughness: 1.0, transparent: true, opacity: 0.42 });
+  const pineMat  = new THREE.MeshStandardMaterial({ color: 0x2e6b3e, roughness: 1.0 });
+  const trunkMat = toon({ color: 0x6b4a2f });
+  const mouthMat = toon({ color: 0x5a2d27 });
+  const tongueMat = toon({ color: 0xb5504a });
+  const cheekMat = toon({ color: 0xf6a8b8, transparent: true, opacity: 0.42 });
   const iceMat   = new THREE.MeshStandardMaterial({ color: 0xdff2ff, roughness: 0.18, transparent: true, opacity: 0.85 });
 
   const aoTex = aoDiscTexture();
@@ -327,6 +477,8 @@ export function createSnowman3D(container, opts) {
   }
   const bottomBall = snowBall(1.02, 1, 0.94, 1); bottomBall.position.y = 0.95; chill.add(bottomBall);
   const midBall = snowBall(0.76, 1, 0.97, 1);    midBall.position.y = 2.02;    chill.add(midBall);
+  addOutline(bottomBall, 1.035);
+  addOutline(midBall, 1.045);
 
   // coal buttons down the front
   for (const [y, z] of [[2.24, 0.70], [1.86, 0.735], [1.18, 0.94], [0.74, 0.99]]) {
@@ -391,6 +543,11 @@ export function createSnowman3D(container, opts) {
     fringe.position.set(i * 0.09, -0.70, 0);
     tailPivot.add(fringe);
   }
+  // a small white N near the end of the scarf tail
+  const tailN = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.15),
+    new THREE.MeshBasicMaterial({ map: netflixNTexture(), transparent: true }));
+  tailN.position.set(0, -0.48, 0.042);
+  tailPivot.add(tailN);
   chill.add(tailPivot);
 
   // ---- head group: everything facial moves together ----
@@ -399,6 +556,53 @@ export function createSnowman3D(container, opts) {
   chill.add(head);
   const skull = snowBall(0.56, 1, 1, 1);
   head.add(skull);
+  addOutline(skull, 1.05);
+
+  // ---- the beanie: Netflix-red knit cap worn at a jaunty tilt.
+  // A squashed dome with a subtle knit-rib texture, a ribbed
+  // cuff (strong ribs as map + bump), a white pom-pom, and the
+  // white N riding on the cuff's front — a tapered cylinder
+  // patch that follows the cuff's own taper. The whole hat is a
+  // head child, so every look, tilt and smear carries it. ----
+  const hat = new THREE.Group();
+  hat.position.set(0.01, 0.02, 0);
+  hat.rotation.z = 0.10;
+  hat.rotation.x = -0.045;
+  head.add(hat);
+  {
+    const domeTex = knitTexture('#e50914', 'rgba(120,4,10,0.35)', 5, 18);
+    domeTex.repeat.set(4, 1);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.60, 48, 32, 0, Math.PI * 2, 0, Math.PI * 0.523),
+      toon({ map: domeTex, color: 0xffffff }));
+    dome.scale.set(1.04, 0.55, 1.06);
+    dome.position.set(0, 0.40, -0.02);
+    dome.castShadow = true;
+    hat.add(dome);
+    addOutline(dome, 1.055);
+
+    const ribTex = knitTexture('#e50914', 'rgba(110,3,8,0.55)', 4, 11);
+    ribTex.repeat.set(7, 1);
+    const brim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.575, 0.60, 0.15, 48, 1, true),
+      toon({ map: ribTex, bumpMap: ribTex, bumpScale: 0.8, color: 0xffffff }));
+    brim.position.y = 0.355;
+    brim.castShadow = true;
+    hat.add(brim);
+    addOutline(brim, 1.06);
+
+    const nPatch = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.583, 0.608, 0.105, 12, 1, true, -0.30, 0.60),
+      new THREE.MeshBasicMaterial({ map: netflixNTexture(), transparent: true }));
+    nPatch.position.y = 0.355;
+    hat.add(nPatch);
+
+    const pom = new THREE.Mesh(roughen(new THREE.SphereGeometry(0.105, 20, 14), 0.03), snowMat);
+    pom.position.set(0.07, 0.715, -0.02);
+    pom.castShadow = true;
+    hat.add(pom);
+    addOutline(pom, 1.10);
+  }
 
   function makeEye(side) {
     const g = new THREE.Group();
@@ -414,6 +618,34 @@ export function createSnowman3D(container, opts) {
     return g;
   }
   const eyeL = makeEye(-1), eyeR = makeEye(1);
+
+  // ---- eyebrows: two big dark slugs (flattened, stretched
+  // spheres) riding just under the beanie cuff. Brows are half
+  // the Hanna-Barbera face — they raise, furrow, slant and
+  // wiggle per expression and per gesture, posed every frame in
+  // tick() from the expression table + brow channels. ----
+  function makeBrow(side) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 12), browMat);
+    m.scale.set(1.75, 0.40, 0.55);
+    m.position.set(0.205 * side, 0.245, 0.478);
+    m.rotation.x = -0.22;
+    m.rotation.y = side * -0.18;
+    head.add(m);
+    return m;
+  }
+  const browL = makeBrow(-1), browR = makeBrow(1);
+
+  // ---- happy-arc eyes: ∩ ∩ coal line meshes that swap in for
+  // the eye balls on happy / laughing (the classic HB happy
+  // face). Hidden unless the expression asks for them. ----
+  function makeArc(side) {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.016, 8, 20, Math.PI), coalMat);
+    m.position.set(0.21 * side, 0.105, 0.50);
+    m.visible = false;
+    head.add(m);
+    return m;
+  }
+  const arcL = makeArc(-1), arcR = makeArc(1);
 
   // carrot nose: higher-segment cone with a gentle downward bend
   // baked into the vertices, tipped forward with a slight droop.
@@ -467,6 +699,40 @@ export function createSnowman3D(container, opts) {
   tongue.position.set(0, -0.245, 0.51);
   head.add(tongue);
 
+  // ---- crew badge on a lanyard, hanging on the middle globe:
+  // two red straps from the scarf line down to a dark badge
+  // whose canvas face carries the NETFLIX HOUSE band and his
+  // name. The badge hangs just proud of the globe's bulge, the
+  // way a real badge rests against a round belly. ----
+  {
+    const strapMat = new THREE.MeshStandardMaterial({ color: 0xb00610, roughness: 0.85 });
+    function strap(x0, x1, side) {
+      const a = new THREE.Vector3(x0, 2.58, 0.42), b = new THREE.Vector3(x1, 1.94, 0.755);
+      const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, len, 8), strapMat);
+      m.position.copy(a).lerp(b, 0.5);
+      m.rotation.x = -0.49;
+      m.rotation.z = side * -0.08;
+      chill.add(m);
+    }
+    strap(0.17, 0.22, 1);
+    strap(-0.17, -0.02, -1);
+    const badge = new THREE.Group();
+    badge.position.set(0.10, 1.70, 0.775);
+    badge.rotation.x = 0.06;
+    badge.rotation.z = -0.04;
+    const badgeBody = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.47, 0.025),
+      new THREE.MeshStandardMaterial({ color: 0x14171d, roughness: 0.5 }));
+    badgeBody.castShadow = true;
+    badge.add(badgeBody);
+    addOutline(badgeBody, 1.07);
+    const badgeFace = new THREE.Mesh(new THREE.PlaneGeometry(0.345, 0.445),
+      new THREE.MeshStandardMaterial({ map: badgeTexture(), roughness: 0.6 }));
+    badgeFace.position.z = 0.014;
+    badge.add(badgeFace);
+    chill.add(badge);
+  }
+
   const MOUTH_Y = -0.205;
   function coalTargets(ex) {
     const out = [];
@@ -479,10 +745,23 @@ export function createSnowman3D(container, opts) {
       }
       return out;
     }
+    const spread = ex.spread != null ? ex.spread : 0.24;
+    if (ex.mouth === 'line') {
+      // the deadpan: a straight row of coals, one corner lifted
+      // by the smirk — flat, unimpressed, HB gold
+      for (let i = 0; i < 7; i++) {
+        const t = (i / 6) * 2 - 1;
+        const x = t * spread;
+        const y = MOUTH_Y - t * (ex.smirk || 0) * 0.0075;
+        const z = Math.sqrt(Math.max(0.06, 0.545 * 0.545 - x * x - y * y));
+        out.push(new THREE.Vector3(x, y, z));
+      }
+      return out;
+    }
     const curve = ex.mouth === 'flat' ? 0 : ex.curve;
     for (let i = 0; i < 7; i++) {
       const t = (i / 6) * 2 - 1;
-      const x = t * 0.24 + (ex.smirk || 0) * 0.009;
+      const x = t * spread + (ex.smirk || 0) * 0.009;
       const y = MOUTH_Y - (curve * (1 - t * t) + Math.abs(t) * 1.2) * 0.0115;
       const z = Math.sqrt(Math.max(0.06, 0.545 * 0.545 - x * x - y * y));
       out.push(new THREE.Vector3(x, y, z));
@@ -565,6 +844,23 @@ export function createSnowman3D(container, opts) {
       new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.35, metalness: 0.7 }));
     knob.position.set(0.36, 0.59, 1.42);
     cottage.add(knob);
+
+    // a red-berried wreath on the door — the one scene touch of
+    // Netflix red outside Chill himself
+    {
+      const wreath = new THREE.Group();
+      wreath.position.set(0.58, 0.82, 1.43);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.048, 10, 24), pineMat);
+      wreath.add(ring);
+      const berryMat = new THREE.MeshStandardMaterial({ color: 0xe50914, roughness: 0.35 });
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.4;
+        const berry = new THREE.Mesh(new THREE.SphereGeometry(0.021, 8, 8), berryMat);
+        berry.position.set(Math.cos(a) * 0.15, Math.sin(a) * 0.15, 0.045);
+        wreath.add(berry);
+      }
+      cottage.add(wreath);
+    }
 
     glassMat = new THREE.MeshStandardMaterial({
       color: 0x664411, emissive: 0xffc36b, emissiveIntensity: 1.9, roughness: 0.4 });
@@ -695,14 +991,85 @@ export function createSnowman3D(container, opts) {
   // bend, elbRx/elbLx elbow reach, headYawAdd/headPitchAdd/
   // headRollAdd, bodyY/bodyX/bodyZ/bodyPitchAdd/bodyRollAdd/
   // bodySquash, mouthBoost, tremble, scarfWrap, scarfPulse,
-  // crossEye, gazeCam). Non-blocking: a gesture runs to its end
+  // crossEye, gazeCam, gazePitchAdd, eyeBulge, jaw, browRaise,
+  // browFurrow, browWiggle). Non-blocking: a gesture runs to its end
   // unless another gesture claims one of its channels (the newer
   // one wins those channels). Cartoon rules throughout:
   // anticipation dips, easeOutBack overshoot on raises, squash
   // and stretch on laughs and landings — no linear robot motion.
+  // The HB pass added the face channels (eyeBulge toward 1.5×,
+  // jaw for the drop, browRaise / browFurrow / browWiggle) and
+  // the classic TAKES built on them.
   // ============================================================
   const gestures = [];        // {name, def, t0, endAt}
   let exprOverride = null;    // gesture-owned expression, per frame
+
+  // The TAKE, as reusable channel functions of local time — the
+  // classic Hanna-Barbera startle: anticipation crouch, then
+  // EVERYTHING pops at once (eyes bulge, jaw drops, head recoils,
+  // brows shoot up), a head-shake rattle of "no no no", settle.
+  // doubleTake reuses the same channels shifted by its look-
+  // aside beat, so the two stay in lockstep forever.
+  const TAKE_CH = {
+    bodySquash(lt) {
+      if (lt < 0.16) return -0.11 * sstep(lt / 0.16);                       // crouch
+      if (lt < 0.30) return -0.11 + 0.29 * sstep((lt - 0.16) / 0.14);      // POP stretch → +0.18 (scale y 1.18)
+      if (lt < 0.85) return 0.18 * sstep((0.85 - lt) / 0.55);
+      if (lt < 1.08) return -0.055 * pulse((lt - 0.85) / 0.23);            // landing dip
+      return 0;
+    },
+    bodyY(lt) {
+      if (lt < 0.16) return -0.035 * sstep(lt / 0.16);
+      if (lt < 0.34) return -0.035 + 0.055 * sstep((lt - 0.16) / 0.18);
+      if (lt < 0.95) return 0.02 * sstep((0.95 - lt) / 0.4);
+      return 0;
+    },
+    bodyZ(lt) {
+      if (lt < 0.16) return 0;
+      if (lt < 0.30) return -0.085 * sstep((lt - 0.16) / 0.14);
+      if (lt < 1.30) return -0.085;
+      return -0.085 * sstep((1.75 - lt) / 0.45);
+    },
+    eyeBulge(lt) {
+      if (lt < 0.16) return 0;
+      if (lt < 0.27) return sstep((lt - 0.16) / 0.11);
+      if (lt < 1.45) return 1;
+      return sstep((1.95 - lt) / 0.5);
+    },
+    jaw(lt) {
+      if (lt < 0.16) return 0;
+      if (lt < 0.32) return sstep((lt - 0.16) / 0.16);
+      if (lt < 1.15) return 1;
+      return sstep((1.65 - lt) / 0.5);
+    },
+    headPitchAdd(lt) {
+      if (lt < 0.16) return 0;
+      if (lt < 0.30) return -0.20 * sstep((lt - 0.16) / 0.14);
+      if (lt < 0.95) return -0.20;
+      return -0.20 * sstep((1.50 - lt) / 0.55);
+    },
+    browRaise(lt) {
+      if (lt < 0.16) return 0;
+      if (lt < 0.27) return sstep((lt - 0.16) / 0.11);
+      if (lt < 1.30) return 1;
+      return sstep((1.80 - lt) / 0.5);
+    },
+    headYawAdd(lt) {
+      if (lt < 0.95 || lt > 1.65) return 0;                                // the rattle
+      return Math.sin((lt - 0.95) * 36) * 0.055 * (1 - (lt - 0.95) / 0.7);
+    },
+    browFurrow(lt) {
+      if (lt < 0.90) return 0;
+      return 0.8 * Math.min(sstep((lt - 0.90) / 0.15), sstep((1.85 - lt) / 0.35));
+    }
+  };
+  // Shift a channel set later in time (doubleTake's take starts
+  // after the look-aside). Channels stay pure functions of lt.
+  const shiftedCh = (ch, off) => {
+    const o = {};
+    for (const k in ch) o[k] = (lt, t, w) => lt < off ? 0 : ch[k](lt - off, t, w);
+    return o;
+  };
 
   const GESTURES = {
     wave: { dur: 2.6, expr: 'happy', ch: {
@@ -734,18 +1101,21 @@ export function createSnowman3D(container, opts) {
       gazeCam(lt) { return envA(lt, 2.1, 0.3, 0.45); }
     }},
     laugh: { dur: 2.3, expr: 'laughing', ch: {
-      headPitchAdd(lt) { return -0.21 * envA(lt, 2.3, 0.18, 0.4); },
-      mouthBoost(lt) { return 0.85 * envA(lt, 2.3, 0.18, 0.4); },
+      headPitchAdd(lt) { return -0.26 * envA(lt, 2.3, 0.18, 0.4); },
+      mouthBoost(lt) { return 0.95 * envA(lt, 2.3, 0.18, 0.4); },
       bodyY(lt) {
         const e = envA(lt, 2.3, 0.18, 0.4);
-        return e * Math.abs(Math.sin(Math.max(0, lt - 0.12) * Math.PI * 3.4)) * 0.038;
+        return e * Math.abs(Math.sin(Math.max(0, lt - 0.12) * Math.PI * 3.4)) * 0.065;
       },
       bodySquash(lt) {
-        if (lt < 0.12) return -0.035 * sstep(lt / 0.12);          // anticipation squash
-        return envA(lt, 2.3, 0.18, 0.4) * Math.sin((lt - 0.12) * Math.PI * 3.4) * 0.028;
+        // HB-sized and asymmetric: chuckle downbeats squash to
+        // ≈0.83 (channel −0.17), upbeats stretch to ≈1.12
+        if (lt < 0.12) return -0.06 * sstep(lt / 0.12);           // anticipation squash
+        const s = Math.sin((lt - 0.12) * Math.PI * 3.4);
+        return envA(lt, 2.3, 0.18, 0.4) * (s > 0 ? s * 0.12 : s * 0.17);
       },
-      armRz(lt) { return 0.38 * envA(lt, 2.3, 0.25, 0.4); },
-      armLz(lt) { return -0.38 * envA(lt, 2.3, 0.25, 0.4); }
+      armRz(lt) { return 0.44 * envA(lt, 2.3, 0.25, 0.4); },
+      armLz(lt) { return -0.44 * envA(lt, 2.3, 0.25, 0.4); }
     }},
     shiver: { dur: 2.2, ch: {
       tremble(lt) { return envA(lt, 2.2, 0.25, 0.45); },
@@ -824,20 +1194,55 @@ export function createSnowman3D(container, opts) {
       }
     },
     onEnd() { catchFlake.visible = false; }},
-    doubleTake: { dur: 1.8, exprAt: [[0, 'neutral'], [0.85, 'surprised']], ch: {
-      headYawAdd(lt) {
-        if (lt < 0.16) return 0.55 * sstep(lt / 0.16);
-        if (lt < 0.55) return 0.55;
-        if (lt < 0.72) return 0.55 * (1 - sstep((lt - 0.55) / 0.17));
+    // The full TAKE (see TAKE_CH above): crouch → bulge + jaw
+    // drop + recoil → "no no no" rattle → settle.
+    take: { dur: 2.3, exprAt: [[0, 'neutral'], [0.16, 'surprised'], [1.60, 'neutral']], ch: TAKE_CH },
+    startle: { dur: 1.15, expr: 'surprised', ch: {
+      bodyY(lt) { return lt < 0.62 ? Math.sin(lt / 0.62 * Math.PI) * 0.17 : 0; },
+      bodySquash(lt) {
+        if (lt < 0.10) return -0.06 * sstep(lt / 0.10);                       // crouch
+        if (lt < 0.55) return -0.06 + 0.24 * (sstep((lt - 0.10) / 0.20) * sstep((0.62 - lt) / 0.20)); // air stretch → +0.18
+        if (lt < 0.82) return -0.18 * pulse((lt - 0.55) / 0.27);             // landing squash → 0.82
         return 0;
       },
-      gazeCam(lt) {
-        if (lt < 0.85) return 0;
-        return Math.min(sstep((lt - 0.85) / 0.15), sstep((1.8 - lt) / 0.35));
-      },
-      bodyZ(lt) { return (lt > 0.8 && lt < 1.5) ? -0.055 * Math.sin((lt - 0.8) / 0.7 * Math.PI) : 0; },
-      bodySquash(lt) { return (lt > 0.8 && lt < 1.1) ? -0.03 * Math.sin((lt - 0.8) / 0.3 * Math.PI) : 0; }
+      armRz(lt) { return 0.95 * envA(lt, 1.15, 0.10, 0.30); },
+      armLz(lt) { return -0.95 * envA(lt, 1.15, 0.10, 0.30); },
+      eyeBulge(lt) { return 0.85 * envA(lt, 1.15, 0.08, 0.35); },
+      browRaise(lt) { return envA(lt, 1.15, 0.08, 0.35); },
+      jaw(lt) { return 0.55 * envA(lt, 1.15, 0.10, 0.30); }
     }},
+    headShake: { dur: 1.25, ch: {
+      headYawAdd(lt) { return Math.sin(lt * 34) * 0.085 * envA(lt, 1.25, 0.10, 0.30); },
+      browFurrow(lt) { return 0.75 * envA(lt, 1.25, 0.12, 0.30); },
+      headPitchAdd(lt) { return 0.05 * envA(lt, 1.25, 0.12, 0.30); }
+    }},
+    jawDrop: { dur: 1.9, expr: 'surprised', ch: {
+      jaw(lt) { return envA(lt, 1.9, 0.16, 0.45); },
+      headPitchAdd(lt) { return -0.13 * envA(lt, 1.9, 0.16, 0.45); },
+      browRaise(lt) { return 0.85 * envA(lt, 1.9, 0.14, 0.40); },
+      eyeBulge(lt) { return 0.45 * envA(lt, 1.9, 0.14, 0.40); }
+    }},
+    browWiggle: { dur: 1.5, ch: {
+      browWiggle(lt) { return envA(lt, 1.5, 0.15, 0.30); }
+    }},
+    // The double-take is now the look-aside SNAP (hold… POP
+    // aside, hold, POP back) flowing straight into the full
+    // take machinery, time-shifted by the aside beat.
+    doubleTake: { dur: 2.6, exprAt: [[0, 'neutral'], [0.62, 'surprised'], [2.15, 'neutral']],
+      ch: Object.assign(shiftedCh(TAKE_CH, 0.62), {
+        headYawAdd(lt) {
+          let v = 0;
+          if (lt < 0.14) v = 0.58 * snapStep(lt / 0.14, 0.5);                  // hold… POP aside
+          else if (lt < 0.50) v = 0.58;                                        // HOLD
+          else if (lt < 0.64) v = 0.58 * (1 - snapStep((lt - 0.50) / 0.14, 0.5)); // hold… POP back
+          if (lt >= 0.62) v += TAKE_CH.headYawAdd(lt - 0.62);                  // then the rattle
+          return v;
+        },
+        gazeCam(lt) {
+          if (lt < 0.62) return 0;
+          return envA(lt - 0.62, 1.98, 0.15, 0.50);
+        }
+      }) },
     bow: { dur: 2.6, ch: {
       bodyPitchAdd(lt) {
         if (lt < 0.22) return -0.05 * sstep(lt / 0.22);           // anticipation rise
@@ -848,7 +1253,12 @@ export function createSnowman3D(container, opts) {
       },
       armRz(lt) { return -0.40 * envA(lt, 2.6, 0.5, 0.5); },
       armLz(lt) { return 0.40 * envA(lt, 2.6, 0.5, 0.5); },
-      headPitchAdd(lt) { return 0.16 * envA(lt, 2.6, 0.5, 0.5); }
+      headPitchAdd(lt) { return 0.16 * envA(lt, 2.6, 0.5, 0.5); },
+      bodySquash(lt) {
+        if (lt < 0.85) return 0.05 * sstep(lt / 0.22) * sstep((0.9 - lt) / 0.7);  // stretch into the bow
+        if (lt > 1.75 && lt < 2.20) return -0.075 * pulse((lt - 1.75) / 0.45);    // landing squash coming up
+        return 0;
+      }
     }},
     // Looping groove — runs until stopGesture('dance') (or a
     // 14 s safety auto-stop in the engine). Channel functions
@@ -946,6 +1356,9 @@ export function createSnowman3D(container, opts) {
   let gazeYaw = 0, gazePitch = 0, wanderYaw = 0, wanderPitch = 0, nextWander = 0;
   let blinkStart = -1, nextBlink = 1800;
   let cheekSm = 0, tiltLSm = 0, tiltRSm = 0;
+  let browYLsm = 0, browYRsm = 0, browTLsm = 0, browTRsm = 0;
+  let curExprName = 'neutral', exprPopAt = -1;   // expression-change pop (HB snap)
+  let prevHeadYaw = 0;                            // head-turn smear
   let armRzSm = 0, armLzSm = 0, armRxSm = 0, armLxSm = 0;
   let flutterT0 = -1e9, nextFlutter = 9000;
   let glanceT0 = -1e9, nextGlance = 14000;   // idle fourth-wall glances
@@ -1005,6 +1418,13 @@ export function createSnowman3D(container, opts) {
 
     evalGestures(t);
     const ex = exprDef();
+    // HB expression snap: when the expression CHANGES, it lands
+    // in 2–3 frames with a one-beat squash/scale pulse (popEnv)
+    // instead of melting over half a second.
+    const exprNameNow = exprOverride || S.expression;
+    if (exprNameNow !== curExprName) { curExprName = exprNameNow; exprPopAt = t; }
+    const popP = Math.min(1, Math.max(0, (t - exprPopAt) / 0.16));
+    const popEnv = popP < 1 ? Math.sin(popP * Math.PI) : 0;
     const speaking = S.state === 'speaking';
     const listening = S.state === 'listening';
     const thinking = S.state === 'thinking';
@@ -1046,13 +1466,23 @@ export function createSnowman3D(container, opts) {
       targetPitch = lerp(targetPitch, cg.pitch, camW);
     }
     targetPitch += CH.gazePitchAdd || 0;
-    const gk = 1 - Math.exp(-dt * 5.5);
+    // HB gaze timing: small drifts melt at the old rate, but a
+    // big shift POPS — the blend rate jumps when the target is
+    // far from where the head currently points.
+    const gDelta = Math.abs(targetYaw - gazeYaw) + Math.abs(targetPitch - gazePitch);
+    const gk = 1 - Math.exp(-dt * (gDelta > 0.13 ? 24 : 6));
     gazeYaw += (targetYaw - gazeYaw) * gk;
     gazePitch += (targetPitch - gazePitch) * gk;
     head.rotation.y = gazeYaw + (CH.headYawAdd || 0);
     head.rotation.x = gazePitch + (CH.headPitchAdd || 0);
     const tiltT = (thinking ? 0.045 : 0) + gazeYaw * 0.10 + (CH.headRollAdd || 0);
     head.rotation.z += (tiltT - head.rotation.z) * (1 - Math.exp(-dt * 5));
+    // poor-man's smear: a fast head turn stretches the head a
+    // touch along the motion, settling as the turn stops
+    const yawVel = dt > 0.0005 ? Math.abs((head.rotation.y - prevHeadYaw) / dt) : 0;
+    prevHeadYaw = head.rotation.y;
+    const smear = Math.min(0.15, yawVel * 0.085);
+    head.scale.set(1 + smear, 1 - smear * 0.45, 1);
 
     // ---- blink (150 ms; sleepy slower and longer; ~1 in 5
     // blinks is a double blink) ----
@@ -1071,9 +1501,12 @@ export function createSnowman3D(container, opts) {
       }
     }
     const lidFactor = 1 - ex.lid * 0.55;
-    eyeL.scale.y = ex.eyeL * lidFactor * blink;
-    eyeR.scale.y = ex.eyeR * lidFactor * blink;
-    // eye tilt (the eyebrow equivalent) + cross-eye for snowCatch
+    // eye bulge (the take/startle channel) scales the whole eye
+    // toward 1.5×; the expression pop adds a one-beat overshoot
+    const bulge = (1 + (CH.eyeBulge || 0) * 0.5) * (1 + popEnv * 0.16);
+    eyeL.scale.set(bulge, ex.eyeL * lidFactor * blink * bulge, bulge);
+    eyeR.scale.set(bulge, ex.eyeR * lidFactor * blink * bulge, bulge);
+    // eye tilt + cross-eye for snowCatch
     tiltLSm += ((ex.tiltL || 0) - tiltLSm) * (1 - Math.exp(-dt * 8));
     tiltRSm += ((ex.tiltR || 0) - tiltRSm) * (1 - Math.exp(-dt * 8));
     eyeL.rotation.z = tiltLSm;
@@ -1081,6 +1514,31 @@ export function createSnowman3D(container, opts) {
     const cross = CH.crossEye || 0;
     eyeL.position.x = -0.21 + cross * 0.07;
     eyeR.position.x = 0.21 - cross * 0.07;
+    // happy-arc eyes (∩ ∩) swap in for the coal balls on happy /
+    // laughing — unless he's crossed (snowCatch) or mid-blink
+    const showArcs = !!ex.arcs && cross < 0.25 && blink > 0.45;
+    eyeL.visible = eyeR.visible = !showArcs;
+    arcL.visible = arcR.visible = showArcs;
+    if (showArcs) {
+      arcL.scale.setScalar(bulge); arcR.scale.setScalar(bulge);
+      arcL.rotation.z = tiltLSm; arcR.rotation.z = tiltRSm;
+    }
+    // ---- eyebrows: posed per expression (raise / furrow /
+    // one-up-one-down) and per gesture (browRaise, browFurrow,
+    // browWiggle channels); they land with the expression pop --
+    const bk = 1 - Math.exp(-dt * (popP < 1 ? 30 : 15));
+    const browRaiseV = (CH.browRaise || 0) * 0.045;
+    const browFurrowV = CH.browFurrow || 0;
+    browYLsm += (((ex.browYL || 0) + browRaiseV) - browYLsm) * bk;
+    browYRsm += (((ex.browYR || 0) + browRaiseV) - browYRsm) * bk;
+    browTLsm += (((ex.browTiltL || 0) - browFurrowV * 0.30) - browTLsm) * bk;
+    browTRsm += (((ex.browTiltR || 0) + browFurrowV * 0.30) - browTRsm) * bk;
+    const wig = CH.browWiggle || 0;
+    const laughWig = curExprName === 'laughing' ? 0.005 : 0;
+    browL.position.y = 0.245 + browYLsm + Math.sin(t * 26) * 0.011 * wig + Math.sin(t * 22) * laughWig;
+    browR.position.y = 0.245 + browYRsm + Math.sin(t * 26 + Math.PI * 0.9) * 0.011 * wig + Math.sin(t * 22 + 0.7) * laughWig;
+    browL.rotation.z = -0.06 + browTLsm + Math.sin(t * 26) * 0.05 * wig;
+    browR.rotation.z = 0.06 + browTRsm - Math.sin(t * 26 + Math.PI * 0.9) * 0.05 * wig;
 
     // ---- cheeks rise with the expression ----
     cheekSm += ((ex.cheek || 0) - cheekSm) * (1 - Math.exp(-dt * 7));
@@ -1106,7 +1564,7 @@ export function createSnowman3D(container, opts) {
       (CH.bodyY || 0);
     chill.position.x = Math.sin(weightPhase) * 0.055 + (CH.bodyX || 0) + trembleX;
     chill.position.z = CH.bodyZ || 0;
-    const sq = CH.bodySquash || 0;
+    const sq = (CH.bodySquash || 0) - popEnv * 0.02;   // expression changes land with a tiny squash
     chill.scale.set(1 - sq * 0.6, 1 + sq, 1 - sq * 0.6);
     if (CH.tremble) head.rotation.x += Math.sin(t * 39) * 0.010 * CH.tremble;
 
@@ -1146,21 +1604,31 @@ export function createSnowman3D(container, opts) {
 
     // ---- mouth: coals rearrange per expression; the open mesh
     // takes over for speaking / open / yawn expressions ----
-    const wantOpen = speaking || ex.mouth === 'open' || ex.mouth === 'yawn';
+    const jaw = CH.jaw || 0;
+    const wantOpen = speaking || ex.mouth === 'open' || ex.mouth === 'yawn' || jaw > 0.04;
     let level = mouthLevel;
     if (!speaking && ex.mouth === 'open')
       level = Math.max(level, 0.45 + 0.30 * (0.5 + 0.5 * Math.sin(t * 9)));
     if (!speaking && ex.mouth === 'yawn') level = Math.max(level, 0.34);
     openMouth.visible = wantOpen;
-    tongue.visible = wantOpen && level > 0.35;
+    tongue.visible = wantOpen && (level > 0.35 || jaw > 0.5);
     if (wantOpen) {
-      openMouth.scale.set(0.19, 0.04 + level * 0.155, 0.075);
+      // the jawDrop channel blows the open mouth up to a big
+      // oval (x 0.19 → 0.30, y up by 0.17) and drops it slightly
+      openMouth.scale.set(
+        lerp(0.19, 0.30, jaw),
+        0.04 + level * 0.155 + jaw * 0.17,
+        lerp(0.075, 0.10, jaw));
+      openMouth.position.y = MOUTH_Y - jaw * 0.03;
     }
     const targets = coalTargets(ex);
-    const ck = 1 - Math.exp(-dt * 10);
+    // coals SNAP to a new expression during the pop window,
+    // then settle back to the gentle rearrange rate
+    const ck = 1 - Math.exp(-dt * (popP < 1 ? 34 : 11));
     for (let i = 0; i < 7; i++) {
       coalPos[i].lerp(targets[i], ck);
       mouthCoals[i].position.copy(coalPos[i]);
+      mouthCoals[i].scale.setScalar(1 + popEnv * 0.18);
       mouthCoals[i].visible = !wantOpen;
     }
 

@@ -44,15 +44,18 @@ On the Meet stage, the 2D snowman carries the show in that case — captions and
 /*
  * Standalone preview of snowman3d.js — the same module the Meet
  * stage loads, driven here by a choreographed ROUTINE instead of
- * the stage transports. The routine loops (~67 s): he drifts on
- * idle gags, NOTICES the camera (look, double-take), waves hello,
- * tells a gag with timing (setup, thinking beat, punchline, laugh
- * at his own joke), takes a visitor moment (hears, leans, thinks,
- * replies), does a physical bit (snowCatch, alternating with a
- * shiver + belly pat), works the campaign (smug line, shrug, a
- * little dance), bows, and settles back to idle. Lines are from
- * the project repertoire (snowman-app/repertoire.js). No Ably, no
- * GitHub mailbox, no Recall.
+ * the stage transports. The routine loops (~74 s): he drifts on
+ * idle gags, NOTICES the camera (look, then a full Hanna-Barbera
+ * TAKE for the double-take — bulge, jaw drop, head-shake rattle),
+ * waves hello with raised-brow happy, tells a gag with timing
+ * (setup, thinking beat, punchline, brow wiggle, laugh at his own
+ * joke), takes a visitor moment (hears, leans, thinks, replies),
+ * does a physical bit (snowCatch, alternating with a shiver +
+ * belly pat), drops a deadpan smug beat (flat coal-line mouth,
+ * slanted brow, slow head shake), works the campaign (smug line,
+ * shrug, a little dance), bows, and settles back to idle. Lines
+ * are from the project repertoire (snowman-app/repertoire.js).
+ * No Ably, no GitHub mailbox, no Recall.
  */
 import { createSnowman3D } from './snowman3d.js';
 
@@ -73,6 +76,7 @@ if (!snow) {
   const GAG_SETUP = "Netflix cancels things after one season. I'm in my first season.";
   const GAG_PUNCH = "I think about this a lot.";
   const HEARD = "A guest: Is that snowman… talking?";
+  const DEADPAN = "Right. I'll just be over here. Standing. Professionally.";
   const CAMPAIGN = "Vote for the snowman with a memory. I remember every voter. Not a threat. A feature.";
   const BOW_LINE = "Voting starts December 21st. I'm the only candidate who can't leave the building. That's commitment.";
   const CATCH_LINE = "Snowfall. My favorite snack. Don't judge.";
@@ -136,7 +140,7 @@ if (!snow) {
       captionEl.textContent = ''; heardEl.textContent = '';
       snow.gesture('lookAtCamera');
     }],
-    [2000, () => snow.gesture('doubleTake')],
+    [2900, () => snow.gesture('doubleTake')],
     // waves hello with a greeting line
     [4800, () => {
       snow.gesture('wave');
@@ -155,10 +159,12 @@ if (!snow) {
       snow.setExpression('thinking');
       captionEl.textContent = '…';
     }],
-    // …the punchline, spoken, and he laughs at his own joke
+    // …the punchline, spoken, a brow wiggle, and he laughs at
+    // his own joke
     [4600, () => {
       speak(GAG_PUNCH, 'happy', 2400);
-      setTimeout(() => snow.gesture('laugh'), 1050);
+      setTimeout(() => snow.gesture('browWiggle'), 350);
+      setTimeout(() => snow.gesture('laugh'), 1150);
     }],
     // a visitor moment: hears, leans in…
     [3400, () => {
@@ -193,6 +199,15 @@ if (!snow) {
         snow.gesture('shiver');
         setTimeout(() => snow.gesture('bellyPat'), 2700);
       }
+    }],
+    // a deadpan beat: flat coal-line mouth, slanted brow, and a
+    // slow "no no" head shake — pure Hanna-Barbera
+    [3600, () => {
+      snow.setState('idle');
+      snow.setExpression('smug');
+      heardEl.textContent = '';
+      captionEl.textContent = DEADPAN;
+      setTimeout(() => snow.gesture('headShake'), 1300);
     }],
     // the campaign: smug line, a shrug, and a groove to close it
     [7200, () => {
